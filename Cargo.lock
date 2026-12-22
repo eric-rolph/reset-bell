@@ -1641,8 +1641,8 @@ dependencies = [
  "objc2-service-management",
  "objc2-user-notifications",
  "png",
+ "reset-bell-core",
  "roxmltree",
- "serde",
  "serde_json",
  "tao",
  "tray-icon",
@@ -1650,6 +1650,26 @@ dependencies = [
  "windows",
  "windows-registry",
  "winresource",
+]
+
+[[package]]
+name = "reset-bell-bridge"
+version = "1.0.0"
+dependencies = [
+ "chrono",
+ "reset-bell-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "reset-bell-core"
+version = "1.0.0"
+dependencies = [
+ "chrono",
+ "roxmltree",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -1,4 +1,4 @@
-use super::Toast;
+use reset_bell_core::messages::Toast;
 use std::path::{Path, PathBuf};
 use windows::{
     ApplicationModel::{Package, StartupTask, StartupTaskState},

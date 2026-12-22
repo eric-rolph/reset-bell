@@ -1,0 +1,54 @@
+# Xcode project definition. Run ios/build.sh, which turns this into ResetBell.xcodeproj.
+name: ResetBell
+options:
+  bundleIdPrefix: io.github.eric-rolph
+  deploymentTarget: { iOS: "17.0" }
+settings:
+  base:
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+targets:
+  ResetBell:
+    type: application
+    platform: iOS
+    sources: [App]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.eric-rolph.reset-bell.ios
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_OBJC_BRIDGING_HEADER: App/Bridge.h
+        OTHER_LDFLAGS: [-lreset_bell_bridge]
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(SRCROOT)/../target/aarch64-apple-ios/release
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(SRCROOT)/../target/aarch64-apple-ios-sim/release
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Reset Bell
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.developer-tools
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [io.github.eric-rolph.reset-bell.check]
+  ResetBellTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies: [{ target: ResetBell }]
+    settings: { base: { GENERATE_INFOPLIST_FILE: YES } }
+  ResetBellUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies: [{ target: ResetBell }]
+    settings: { base: { GENERATE_INFOPLIST_FILE: YES } }
+schemes:
+  ResetBell:
+    build: { targets: { ResetBell: all } }
+    test: { targets: [ResetBellTests, ResetBellUITests] }

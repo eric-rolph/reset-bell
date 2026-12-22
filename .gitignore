@@ -1,2 +1,4 @@
 /target
 /dist
+/ios/*.xcodeproj
+/ios/App/Info.plist

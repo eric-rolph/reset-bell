@@ -1,8 +1,18 @@
 //! What the notifications say.
 
 use crate::model::{Event, Kind, Provider, State};
-use crate::platform::Toast;
 use chrono::{DateTime, Local, Utc};
+
+/// A notification. Clicking it opens `url`.
+pub struct Toast {
+    pub title: String,
+    pub body: String,
+    pub footer: String,
+    pub url: Option<String>,
+    /// A notification replaces an earlier one with the same tag.
+    pub tag: &'static str,
+    pub silent: bool,
+}
 
 pub fn local_time(time: DateTime<Utc>) -> String {
     time.with_timezone(&Local).format("%b %-d, %-I:%M %p").to_string()

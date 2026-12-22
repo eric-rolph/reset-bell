@@ -1,18 +1,27 @@
-[package]
-name = "reset-bell"
+[workspace]
+members = ["core", "ios/bridge"]
+default-members = [".", "core"]
+
+[workspace.package]
 version = "1.0.0"
 edition = "2024"
 rust-version = "1.89"
-description = "Desktop notifications when Claude Code, Codex or Antigravity usage limits are reset"
 license = "MIT"
+
+[package]
+name = "reset-bell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Desktop notifications when Claude Code, Codex or Antigravity usage limits are reset"
+license.workspace = true
 repository = "https://github.com/eric-rolph/reset-bell"
 publish = false
 
 [dependencies]
 chrono = { version = "0.4", features = ["serde"] }
 png = "0.18"
-roxmltree = "0.21"
-serde = { version = "1", features = ["derive"] }
+reset-bell-core = { path = "core" }
 serde_json = "1"
 tao = "0.38"
 tray-icon = "0.28"
@@ -36,6 +45,9 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 objc2-foundation = "0.3"
 objc2-service-management = "0.3"
 objc2-user-notifications = "0.3"
+
+[dev-dependencies]
+roxmltree = "0.21"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

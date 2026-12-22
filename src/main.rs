@@ -1,13 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
-mod feeds;
-mod messages;
-mod model;
+mod fetch;
 mod platform;
 mod store;
 
-use model::{Provider, State};
+use reset_bell_core::messages;
+use reset_bell_core::model::{Provider, State};
 use std::{fs, path::PathBuf, process::ExitCode};
 
 const HELP: &str = "\
@@ -89,7 +88,7 @@ fn check() -> Result<(), String> {
     let mut state = State::default();
     let mut events = Vec::new();
     let mut working = 0;
-    for (name, result) in feeds::fetch_all() {
+    for (name, result) in fetch::fetch_all() {
         match result {
             Ok(found) => {
                 working += 1;

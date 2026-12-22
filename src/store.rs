@@ -1,6 +1,6 @@
 //! Loads and saves the app's state.
 
-use crate::model::State;
+use reset_bell_core::model::State;
 use std::{fs, io, path::Path};
 
 pub fn load(dir: &Path) -> State {

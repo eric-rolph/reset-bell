@@ -20,9 +20,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
       - run: cargo build --release --locked
       - name: Run the app for a moment
         shell: pwsh
@@ -91,9 +91,38 @@ jobs:
           path: dist/reset-bell-macos.zip
           if-no-files-found: error
 
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: brew install xcodegen
+      - run: ios/build.sh
+      - name: Test in the simulator
+        run: |
+          phone=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("iPhone.*Pro Max"))] | last | .udid')
+          set -o pipefail
+          xcodebuild test -project ios/ResetBell.xcodeproj -scheme ResetBell -destination "id=$phone" \
+            -resultBundlePath result.xcresult | grep -E "error:|warning: .*\.swift|Test Case|\*\*|XCTAssert"
+      - name: Export the screenshots
+        if: always()
+        run: xcrun xcresulttool export attachments --path result.xcresult --output-path shots
+      - name: Build for real phones
+        run: |
+          set -o pipefail
+          xcodebuild build -project ios/ResetBell.xcodeproj -scheme ResetBell -configuration Release \
+            -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO | grep -E "error:|\*\*"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: iphone-screenshots
+          path: shots
+          if-no-files-found: ignore
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, store-certification, macos]
+    needs: [windows, store-certification, macos, ios]
     runs-on: ubuntu-latest
     permissions:
       contents: write

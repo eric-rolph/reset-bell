@@ -1,11 +1,10 @@
 //! The tray (Windows) or menu bar (macOS) app.
 
-use crate::feeds::{self, SourceResult};
-use crate::messages::{self, day, local_time, problem};
-use crate::model::{Provider, State};
-use crate::platform::{self, Toast};
-use crate::store;
+use crate::fetch::{self, SourceResult};
+use crate::{platform, store};
 use chrono::{DateTime, Utc};
+use reset_bell_core::messages::{self, Toast, day, local_time, problem};
+use reset_bell_core::model::{Provider, State};
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -135,7 +134,7 @@ pub fn lock(dir: &Path) -> Result<Option<File>, String> {
 
 fn check_regularly(proxy: EventLoopProxy<Message>, requests: mpsc::Receiver<()>) {
     loop {
-        let results = feeds::fetch_all();
+        let results = fetch::fetch_all();
         let wait = if results.iter().any(|(_, r)| r.is_ok()) { CHECK_EVERY } else { RETRY_AFTER };
         if proxy.send_event(Message::Checked(results)).is_err() {
             return;

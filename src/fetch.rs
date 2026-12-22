@@ -1,0 +1,45 @@
+//! Downloads the trackers' feeds.
+
+use reset_bell_core::feeds::{MAX_FEED_BYTES, SOURCES, Source, parse};
+use reset_bell_core::model::Event;
+use std::time::Duration;
+use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+
+pub type SourceResult = (&'static str, Result<Vec<Event>, String>);
+
+/// Fetches every source at once. One failing tracker does not affect the others.
+pub fn fetch_all() -> Vec<SourceResult> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(20)))
+        .https_only(true)
+        .user_agent(concat!("reset-bell/", env!("CARGO_PKG_VERSION")))
+        .tls_config(
+            TlsConfig::builder()
+                .provider(TlsProvider::NativeTls)
+                .root_certs(RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .build()
+        .into();
+    std::thread::scope(|scope| {
+        let running: Vec<_> = SOURCES
+            .iter()
+            .map(|source| (source.name, scope.spawn(|| fetch(&agent, source))))
+            .collect();
+        running
+            .into_iter()
+            .map(|(name, thread)| (name, thread.join().unwrap_or_else(|_| Err("crashed".into()))))
+            .collect()
+    })
+}
+
+fn fetch(agent: &ureq::Agent, source: &Source) -> Result<Vec<Event>, String> {
+    let mut response = agent.get(source.url).call().map_err(|e| e.to_string())?;
+    let body = response
+        .body_mut()
+        .with_config()
+        .limit(MAX_FEED_BYTES)
+        .read_to_string()
+        .map_err(|e| e.to_string())?;
+    parse(&body, source)
+}

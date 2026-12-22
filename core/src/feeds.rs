@@ -1,11 +1,10 @@
-//! Fetches the public RSS and Atom feeds of the reset trackers and turns them into events.
+//! The trackers, and how their public RSS and Atom feeds are turned into events.
 
 use crate::model::{Event, Kind, Provider};
 use chrono::{DateTime, Utc};
-use std::time::Duration;
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
-const MAX_FEED_BYTES: u64 = 2 * 1024 * 1024;
+/// Real feeds are far smaller.
+pub const MAX_FEED_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_TEXT_CHARS: usize = 220;
 /// Where official announcements appear. A notification that says "claim your reset" would be ideal
 /// for phishing, so links to anywhere else are dropped in case a tracker is ever compromised.
@@ -23,7 +22,7 @@ const TRUSTED_SITES: [&str; 9] = [
 
 pub struct Source {
     pub name: &'static str,
-    url: &'static str,
+    pub url: &'static str,
     /// Set for trackers that follow one product and so do not label their entries.
     only: Option<Provider>,
 }
@@ -41,46 +40,8 @@ pub const SOURCES: [Source; 5] = [
     },
 ];
 
-pub type SourceResult = (&'static str, Result<Vec<Event>, String>);
-
-/// Fetches every source at once. One failing tracker does not affect the others.
-pub fn fetch_all() -> Vec<SourceResult> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(20)))
-        .https_only(true)
-        .user_agent(concat!("reset-bell/", env!("CARGO_PKG_VERSION")))
-        .tls_config(
-            TlsConfig::builder()
-                .provider(TlsProvider::NativeTls)
-                .root_certs(RootCerts::PlatformVerifier)
-                .build(),
-        )
-        .build()
-        .into();
-    std::thread::scope(|scope| {
-        let running: Vec<_> = SOURCES
-            .iter()
-            .map(|source| (source.name, scope.spawn(|| fetch(&agent, source))))
-            .collect();
-        running
-            .into_iter()
-            .map(|(name, thread)| (name, thread.join().unwrap_or_else(|_| Err("crashed".into()))))
-            .collect()
-    })
-}
-
-fn fetch(agent: &ureq::Agent, source: &Source) -> Result<Vec<Event>, String> {
-    let mut response = agent.get(source.url).call().map_err(|e| e.to_string())?;
-    let body = response
-        .body_mut()
-        .with_config()
-        .limit(MAX_FEED_BYTES)
-        .read_to_string()
-        .map_err(|e| e.to_string())?;
-    parse(&body, source)
-}
-
-fn parse(xml: &str, source: &Source) -> Result<Vec<Event>, String> {
+/// Reads a feed. A page without understandable entries is an error, not "no resets".
+pub fn parse(xml: &str, source: &Source) -> Result<Vec<Event>, String> {
     let doc = roxmltree::Document::parse(xml).map_err(|e| e.to_string())?;
     let mut entries = 0;
     let events: Vec<Event> = doc
@@ -371,6 +332,6 @@ Scope: Pro, Max · Usable until: 2026-12-25T07:59:00.000Z · Source: @someone</d
         let mut state = crate::model::State { initialized: true, ..Default::default() };
         let now = "2026-12-21T20:00:00Z".parse().unwrap();
         assert_eq!(state.absorb(events, now).len(), 1);
-        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
     }
 }

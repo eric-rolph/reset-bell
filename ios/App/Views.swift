@@ -1,0 +1,196 @@
+import SwiftUI
+import UserNotifications
+
+struct RootView: View {
+    var body: some View {
+        TabView {
+            LatestView().tabItem { Label("Latest", systemImage: "bell") }
+            HistoryView().tabItem { Label("History", systemImage: "clock") }
+            SettingsView().tabItem { Label("Settings", systemImage: "gearshape") }
+        }
+        .tint(.orange)
+    }
+}
+
+let products = ["Claude Code", "Codex", "Antigravity"]
+
+struct LatestView: View {
+    @Environment(Checker.self) private var checker
+
+    var body: some View {
+        NavigationStack {
+            // Keeps "3 hours ago" and expired saved resets current while the app stays open.
+            TimelineView(.everyMinute) { timeline in
+                List {
+                    NotificationPrompt()
+                    ForEach(products, id: \.self) { product in
+                        Section { ProductCard(product: product, now: timeline.date) }
+                    }
+                    Section {} footer: { Text(status(timeline.date)) }
+                }
+            }
+            .navigationTitle("Reset Bell")
+            .refreshable { await checker.check() }
+        }
+    }
+
+    private func status(_ now: Date) -> String {
+        if checker.failed { return "No tracker could be reached. Pull down to try again." }
+        guard let last = checker.lastCheck else { return "Checking…" }
+        let when = now.timeIntervalSince(last) < 60 ? "just now" : last.formatted(.relative(presentation: .named))
+        return "Checked \(when) with \(checker.working) of \(Core.sources.count) trackers. Pull down to check again."
+    }
+}
+
+struct ProductCard: View {
+    @Environment(Checker.self) private var checker
+    let product: String
+    let now: Date
+
+    var body: some View {
+        let mine = checker.events.filter { $0.provider == product }
+        let latest = mine.first { $0.kind != .announced }
+        VStack(alignment: .leading, spacing: 4) {
+            Text(product).font(.subheadline).foregroundStyle(.secondary)
+            if let latest {
+                Text(latest.date, format: .relative(presentation: .named))
+                    .font(.title.weight(.semibold))
+                Text(latest.kind == .saved ? "Last reset, one to use when you like" : "Last reset")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                Text("No reset on record").font(.title3)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .padding(.vertical, 4)
+
+        // A promise is only of interest until the reset lands.
+        if let promise = mine.first, promise.kind == .announced, now.timeIntervalSince(promise.date) < 3 * 86400 {
+            EventLink(event: promise) { Label("A reset is on the way", systemImage: "hourglass") }
+        }
+        if let saved = mine.first(where: { $0.usable(at: now) }), let until = saved.usableUntil {
+            EventLink(event: saved) {
+                Label {
+                    VStack(alignment: .leading) {
+                        Text("Saved reset: use it by \(until.formatted(date: .abbreviated, time: .shortened))")
+                        if let scope = saved.scope { Text("For \(scope)").font(.footnote).foregroundStyle(.secondary) }
+                    }
+                } icon: { Image(systemName: "gift") }
+            }
+        }
+        if let latest { EventLink(event: latest) { Label("Read the announcement", systemImage: "arrow.up.right") } }
+    }
+}
+
+struct EventLink<Content: View>: View {
+    let event: Core.Event
+    @ViewBuilder let label: Content
+
+    var body: some View {
+        if let link = event.link { Link(destination: link) { label } } else { label }
+    }
+}
+
+struct HistoryView: View {
+    @Environment(Checker.self) private var checker
+    @State private var product: String?
+
+    var body: some View {
+        NavigationStack {
+            let shown = checker.events.filter { product == nil || $0.provider == product }
+            List(shown) { event in
+                EventLink(event: event) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(event.headline).font(.headline)
+                        Text(event.date.formatted(date: .abbreviated, time: .shortened))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        if let scope = event.scope { Text("For \(scope)").font(.subheadline) }
+                        if !event.text.isEmpty { Text(event.text).font(.subheadline).lineLimit(4) }
+                        Text("via \(event.source)").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .foregroundStyle(.primary)
+                }
+            }
+            .overlay { if shown.isEmpty { ContentUnavailableView("No resets yet", systemImage: "clock") } }
+            .navigationTitle("History")
+            .toolbar {
+                Picker("Product", selection: $product) {
+                    Text("All products").tag(String?.none)
+                    ForEach(products, id: \.self) { Text($0).tag(String?.some($0)) }
+                }
+            }
+        }
+    }
+}
+
+struct SettingsView: View {
+    @Environment(Checker.self) private var checker
+
+    var body: some View {
+        @Bindable var checker = checker
+        NavigationStack {
+            Form {
+                NotificationPrompt()
+                Section("Notify me about") {
+                    Toggle("Claude Code", isOn: $checker.settings.claude)
+                    Toggle("Codex", isOn: $checker.settings.codex)
+                    Toggle("Antigravity", isOn: $checker.settings.antigravity)
+                    Toggle("Resets announced in advance", isOn: $checker.settings.announced)
+                }
+                Section {
+                    Toggle("Play a sound", isOn: $checker.settings.sound)
+                } footer: {
+                    Text("iOS decides when apps may check in the background, usually a few times a day for apps you open regularly. A notification can therefore arrive hours after a reset. Opening the app always checks at once.")
+                }
+                Section {
+                    ForEach(Core.sources, id: \.self) { source in
+                        if let host = source.host(), let home = URL(string: "https://\(host)/") { Link(host, destination: home) }
+                    }
+                } header: { Text("Where the news comes from") } footer: {
+                    Text("Independent trackers do most of the work. Reset Bell is not affiliated with them, or with Anthropic, OpenAI or Google.")
+                }
+                Section {
+                    Link("Privacy policy", destination: URL(string: "https://github.com/eric-rolph/reset-bell/blob/main/PRIVACY.md")!)
+                    Link("Source code and help", destination: URL(string: "https://github.com/eric-rolph/reset-bell")!)
+                }
+            }
+            .navigationTitle("Settings")
+        }
+    }
+}
+
+/// Asks for permission only when tapped, and disappears once notifications are on.
+struct NotificationPrompt: View {
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.openURL) private var openURL
+    @State private var status: UNAuthorizationStatus?
+
+    var body: some View {
+        Group {
+            switch status {
+            case .notDetermined:
+                Section {
+                    Button("Turn on notifications", systemImage: "bell.badge") {
+                        Task {
+                            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+                            await refresh()
+                        }
+                    }
+                }
+            case .denied:
+                Section {
+                    Button("Allow notifications in Settings", systemImage: "bell.slash") {
+                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                    }
+                }
+            default: EmptyView()
+            }
+        }
+        .task { await refresh() }
+        .onChange(of: phase) { Task { await refresh() } }
+    }
+
+    private func refresh() async {
+        status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+}

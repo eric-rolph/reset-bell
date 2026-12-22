@@ -52,3 +52,15 @@ for name, base in (("StoreLogo", 50), ("Square150x150Logo", 150), ("Square44x44L
 for size in (16, 24, 32, 48, 256):
     for form in ("", "_altform-unplated", "_altform-lightunplated"):
         save(icon, size, store / f"Square44x44Logo.targetsize-{size}{form}.png")
+
+# iPhone icons are full squares without transparency; iOS rounds the corners itself.
+square = Image.alpha_composite(Image.new("RGBA", (S, S), "#1d2433"), bell("#ffb224", 0.62))
+appicon = HERE.parent / "ios" / "App" / "Assets.xcassets" / "AppIcon.appiconset"
+appicon.mkdir(parents=True, exist_ok=True)
+square.convert("RGB").save(appicon / "icon.png", optimize=True)
+(appicon / "Contents.json").write_text(
+    '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],'
+    '"info":{"author":"xcode","version":1}}\n',
+    newline="\n",
+)
+(appicon.parent / "Contents.json").write_text('{"info":{"author":"xcode","version":1}}\n', newline="\n")
