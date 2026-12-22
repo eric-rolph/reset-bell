@@ -1,0 +1,79 @@
+# Store submissions
+
+The app is free, without purchases, ads or accounts. Each store reviews it before it goes live.
+
+## Before submitting
+
+**Ask the trackers.** Apple's guideline 5.2.2 lets reviewers ask for proof that a third-party source
+permits its use. All five offer public feeds, but only claude-resets.com states a license (CC BY 4.0
+for its own catalog). A short written yes from the others removes the likeliest reason for rejection.
+
+**Vendor names** appear only where they say which product a reset is about. They are not in the app's
+name, icon, subtitle or keywords. Keep it that way.
+
+## Listing
+
+| Field | Text |
+| --- | --- |
+| Name | Reset Bell |
+| Subtitle (Apple, 30 characters) | Know when limits are reset |
+| Category | Developer Tools |
+| Price | Free |
+| Keywords (Apple) | usage,limit,reset,quota,alert,notification,developer,coding,assistant,menu bar,tracker |
+| Privacy policy | https://github.com/eric-rolph/reset-bell/blob/main/PRIVACY.md |
+| Support | https://github.com/eric-rolph/reset-bell/issues |
+
+**Description**
+
+> AI coding assistants limit how much you can use them, and now and then the companies behind them
+> reset those limits for everyone. Reset Bell tells you when that happens.
+>
+> It covers Claude Code, Codex and Antigravity. You get one quiet notification per reset, with the
+> plans it applies to and, for resets you can save for later, the date to use them by. Click it to
+> read the original announcement.
+>
+> - Choose which products you want to hear about
+> - See the history of past resets
+> - Silent unless you turn on sound
+> - No account, no ads, no tracking
+>
+> Reset Bell follows five independent trackers and does not know your own usage. It is not affiliated
+> with the trackers, or with Anthropic, OpenAI or Google.
+
+On Windows and Mac, replace "See the history of past resets" with "See the latest reset of each
+product in the menu". For iPhone, add: "iOS decides when apps may check in the background, so a
+notification can arrive hours after a reset. Opening the app checks at once."
+
+**Notes for the reviewer**
+
+> No sign-in is needed. The app reads the public RSS and Atom feeds of five independent websites:
+> quotareset.dev, antireset.au, allresets.com, si-reset.com and claude-resets.com. It names the source
+> of every item and links to the original announcement. New resets are announced a few times a week. To see
+> a notification at once, choose "Send a test notification" in the menu (Windows and Mac). On iPhone,
+> tap "Turn on notifications"; the Latest and History tabs show live data right away. Start at login
+> is off until the user turns it on.
+
+**Privacy answers:** Apple, "Data Not Collected". Microsoft, does not collect personal information.
+
+## Microsoft Store
+
+1. Register as an individual at <https://developer.microsoft.com/microsoft-store/register>. This
+   needs a personal Microsoft account, photo ID and a selfie.
+2. In Partner Center, create an app and reserve the name "Reset Bell".
+3. Copy the three values from Product identity and build the package:
+   `packaging\windows-store\build.ps1 -Name ... -Publisher ... -PublisherName ...`
+4. Upload `dist\reset-bell-store.msix`. Microsoft signs it.
+5. When asked why the app needs `runFullTrust`: "It is a classic Win32 app that shows an icon in the
+   system tray, which packaged apps can only do with full trust."
+
+CI runs Microsoft's certification kit on every change, see `store-certification`.
+
+## Apple: Mac and iPhone
+
+1. Join the Apple Developer Program at <https://developer.apple.com/programs/> (paid, yearly).
+2. Register the bundle IDs `io.github.eric-rolph.reset-bell` (macOS) and
+   `io.github.eric-rolph.reset-bell.ios` (iOS), and create both apps in App Store Connect.
+3. Mac: run `packaging/macos-store.sh` on a Mac and upload the result with Transporter.
+4. iPhone: run `ios/build.sh`, open `ios/ResetBell.xcodeproj` in Xcode, choose your team, then
+   Product > Archive > Distribute App.
+5. Try both through TestFlight before sending them to review.

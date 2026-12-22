@@ -3,25 +3,31 @@
 # Reset Bell
 
 A desktop notification when Anthropic, OpenAI or Google resets usage limits for **Claude Code**,
-**Codex** or **Antigravity**. It runs in the Windows 11 system tray or the Mac menu bar.
+**Codex** or **Antigravity**. It runs in the Windows 11 system tray or the Mac menu bar, and there is
+an [iPhone app](ios).
 
 It covers resets the vendor gives to everyone, not your own 5-hour and weekly windows. It never
 asks for an account or reads your usage.
 
 ## What you get
 
-- **"Codex limits were reset"** when a reset lands.
+- **"Codex limits reset"** when a reset lands.
 - **"Claude Code: saved reset available"** when you get a reset to use whenever you like, with the
   deadline if a tracker lists one.
 - **"Codex: a reset is on the way"** when one is promised in advance. You can turn these off.
 
-Click a notification to open the original announcement. The menu shows the latest reset for each
-product, lets you mute products, and has **Start at login**, which is off until you turn it on.
+Click a notification to open the original announcement. If a reset is only for some plans, the
+notification says so first.
+
+It is meant to be quiet. Notifications are silent unless you turn on sound, one check never gives more
+than one, and a newer one replaces the last one about the same product. Replaying the trackers'
+history from September to December 2026 gave 49 notifications in 16 weeks, and never more than 2 in a
+day. In the menu you can mute products, see their latest resets, and turn on **Start at login**.
 
 <img src="assets/menu-windows.png" width="377" alt="The Reset Bell menu on Windows: the latest reset for each product, Check now, Notify me about, Start at login, Send a test notification and Quit.">
 
-On its first run the app sends one summary of the latest resets, plus any saved reset you can still
-use. After that you only hear about new ones.
+The first run sends one notification with the latest resets and any saved reset you can still use.
+After that you only hear about new ones.
 
 ## Install
 
@@ -64,11 +70,15 @@ Every 10 minutes the app reads the public feeds of five independent trackers:
 They do most of the work, so please visit them. Each notification names the tracker it came from.
 
 Trackers differ in speed and sometimes miss a reset, so one report is enough to notify you. Reports
-with the same link, or within 6 hours of each other for the same product, count as one reset. A
-tracker's mistake can therefore reach you as a false alarm. If no tracker answers for two days, the
-app tells you.
+with the same link count as one reset. So do reports of the same kind for the same product within 19
+hours, because vendors often post again once a reset has reached everyone. A tracker's mistake can
+still reach you as a false alarm. If no tracker answers for two days, the app tells you.
 
-The app contacts nothing else, and sends no information beyond an ordinary web request.
+Announcements open only on X and the vendors' own websites. A link to anywhere else is replaced with
+the tracker's home page, so a hacked tracker cannot send you to a fake sign-in page.
+
+The app contacts nothing else, and sends no information beyond an ordinary web request. See the
+[privacy policy](PRIVACY.md).
 
 ## Command line
 
@@ -84,13 +94,19 @@ On a Mac, use the menu to send a test notification, and run the other options li
 "/Applications/Reset Bell.app/Contents/MacOS/reset-bell" --check
 ```
 
+To remove the app from a Mac, turn off **Start at login**, quit it, and delete it along with
+`~/Library/Containers/io.github.eric-rolph.reset-bell`.
+
 If no notification appears, check that Do Not Disturb (Windows) or Focus (Mac) is off and that Reset
 Bell is allowed in the system's notification settings.
 
 ## Development
 
-`cargo test` runs the tests. [`src/model.rs`](src/model.rs) decides what counts as the same reset
-and what is worth a notification, [`src/feeds.rs`](src/feeds.rs) reads the trackers, and
-[`src/platform`](src/platform) holds the Windows and Mac code.
+`cargo test --workspace` runs the tests. [`core`](core/src) reads the feeds, decides what counts as
+the same reset and words the notifications, for all versions of the app. [`src`](src) is the Windows
+and Mac app and [`ios`](ios) the iPhone app. CI also runs the packaged apps on Windows, on a Mac and in
+the iPhone simulator, and Microsoft's store certification.
+
+[`packaging/STORES.md`](packaging/STORES.md) describes the store submissions.
 
 Not affiliated with Anthropic, OpenAI, Google or the trackers. [MIT license](LICENSE).
