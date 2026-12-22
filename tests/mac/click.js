@@ -48,28 +48,35 @@ function banner(system, wanted, picture) {
   let texts
   const search = element => {
     for (const child of attempt(() => element.uiElements(), [])) {
-      const place = search(child)
-      if (place) return place
+      const found = search(child)
+      if (found) return found
     }
     const own = ['name', 'description', 'value'].map(key => attempt(() => String(element[key]()), ''))
     texts.push(own.join(' '))
-    return own.some(text => text.includes(wanted)) ? attempt(() => placeOf(element)) : undefined
+    return own.some(text => text.includes(wanted)) ? element : undefined
   }
   const center = system.processes.whose({ bundleIdentifier: 'com.apple.notificationcenterui' })[0]
   const shell = Application.currentApplication()
   shell.includeStandardAdditions = true
-  let last
-  for (let i = 0; i < 30; i++) {
+  const start = Date.now()
+  const seconds = () => ((Date.now() - start) / 1000).toFixed(1)
+  while (Date.now() - start < 15000) {
     texts = []
-    const place = attempt(() => center.windows(), []).map(search).find(found => found)
-    // It slides in, so wait until it stands still.
-    if (place && String(place) === String(last)) {
-      delay(1) // it is still fading in, and does not take clicks before that
+    const found = attempt(() => center.windows(), []).map(search).find(element => element)
+    const foundAfter = seconds()
+    // A banner slides in and leaves again after five seconds. Searching takes a good part of that, so
+    // from here on only its place is read. If that fails, the banners have moved: search again.
+    let place = found && attempt(() => placeOf(found))
+    for (let last; place && String(place) !== String(last); ) {
+      last = place
+      delay(0.4)
+      place = attempt(() => placeOf(found))
+    }
+    if (place) {
       if (picture) shell.doShellScript(`screencapture -x '${picture}'`)
       click(place)
-      return `clicked "${wanted}" at ${place}`
+      return `clicked "${wanted}" at ${place}, found after ${foundAfter} s, clicked after ${seconds()} s`
     }
-    last = place
     delay(0.2)
   }
   throw new Error(`no notification with "${wanted}" in:\n${texts.join('\n')}`)

@@ -67,6 +67,25 @@ final class CheckerTests: XCTestCase {
         XCTAssertEqual(checker.events.count, 2)
     }
 
+    func testComingBackSoonDoesNotCheckAgain() async {
+        let calls = Counter()
+        let body = feed(1, "Mon, 14 Dec 2026 12:00:00 GMT")
+        let checker = Checker(file: file) { _ in await calls.add(); return body }
+        let now = Date(timeIntervalSince1970: 1_797_854_400)
+        await checker.checkIfDue(now: now)
+        await checker.checkIfDue(now: now.addingTimeInterval(59))
+        var count = await calls.count
+        XCTAssertEqual(count, 5, "one check")
+        await checker.checkIfDue(now: now.addingTimeInterval(61))
+        count = await calls.count
+        XCTAssertEqual(count, 10)
+    }
+
+    private actor Counter {
+        private(set) var count = 0
+        func add() { count += 1 }
+    }
+
     func testDamagedFileStartsOver() throws {
         try Data("{ half".utf8).write(to: file)
         XCTAssertTrue(Checker(file: file) { _ in nil }.events.isEmpty)

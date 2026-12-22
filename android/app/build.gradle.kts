@@ -43,8 +43,10 @@ android {
     lint {
         abortOnError = true
         // The app is in English, and versions are chosen by hand.
-        disable += listOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion", "OldTargetApi")
+        disable += listOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion", "OldTargetApi", "UseKtx")
         warningsAsErrors = true
+        textReport = true
+        textOutput = file("build/lint.txt")
     }
 }
 

@@ -46,6 +46,12 @@ final class Checker {
         loading = false
     }
 
+    /// For coming back to the app, which also happens after every glance at Control Center.
+    func checkIfDue(now: Date = .now) async {
+        if !failed, let lastCheck, (0..<60).contains(now.timeIntervalSince(lastCheck)) { return }
+        await check(now: now)
+    }
+
     /// Returns the notification it showed, if any.
     @discardableResult
     func check(now: Date = .now) async -> Core.Message? {

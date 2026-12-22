@@ -39,6 +39,12 @@ class Checker(
     private val current = MutableStateFlow(load())
     val state: StateFlow<State> = current
 
+    /** For coming back to the app, which also happens after every dialog. */
+    suspend fun checkIfDue(now: Long = System.currentTimeMillis()) {
+        val state = current.value
+        if (state.failed || state.lastCheck == null || now - state.lastCheck !in 0..<60_000) check(now)
+    }
+
     /** Returns the notification it passed on, if any. */
     suspend fun check(now: Long = System.currentTimeMillis()): Message? {
         if (!running.tryLock()) return null

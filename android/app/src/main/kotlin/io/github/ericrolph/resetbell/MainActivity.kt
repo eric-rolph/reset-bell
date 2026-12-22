@@ -108,7 +108,7 @@ private fun ResetBell(checker: Checker) {
     val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     LifecycleResumeEffect(checker) {
-        scope.launch { checker.check() }
+        scope.launch { checker.checkIfDue() }
         onPauseOrDispose {}
     }
     Scaffold(

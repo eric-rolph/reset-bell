@@ -84,6 +84,16 @@ class CheckerTest {
         assertEquals(5, downloads)
     }
 
+    @Test fun comingBackSoonDoesNotCheckAgain() = runBlocking {
+        var downloads = 0
+        val checker = Checker(file, { downloads++; old }) { sent += it }
+        checker.checkIfDue(now)
+        checker.checkIfDue(now + 59_000)
+        assertEquals("one check", 5, downloads)
+        checker.checkIfDue(now + 61_000)
+        assertEquals(10, downloads)
+    }
+
     @Test fun aDamagedFileStartsOver() {
         file.writeText("{ half")
         assertTrue(checker { null }.state.value.events.isEmpty())

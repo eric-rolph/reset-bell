@@ -13,7 +13,7 @@ struct ResetBellApp: App {
         }
         .onChange(of: phase) { _, phase in
             switch phase {
-            case .active: Task { await checker.check() }
+            case .active: Task { await checker.checkIfDue() }
             case .background: Checker.scheduleNextCheck()
             default: break
             }

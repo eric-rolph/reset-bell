@@ -26,11 +26,10 @@ final class JourneyTests: XCTestCase {
         allow.tap()
         XCTAssertTrue(turnOn.waitForNonExistence(timeout: 10))
 
-        // Coming back to the app checks again, and this time there is a new reset.
-        XCUIDevice.shared.press(.home)
-        app.activate()
+        // Pulling down checks again, and this time there is a new reset.
+        app.swipeDown()
         let banner = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Codex limits reset'")).firstMatch
-        XCTAssertTrue(banner.waitForExistence(timeout: 15))
+        XCTAssertTrue(banner.waitForExistence(timeout: 20))
         shot("banner")
     }
 

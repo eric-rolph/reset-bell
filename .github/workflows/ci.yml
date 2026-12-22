@@ -156,7 +156,7 @@ jobs:
             export KEYSTORE="$RUNNER_TEMP/release.jks"
             echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
           fi
-          gradle --no-daemon -q --continue assembleDebug assembleDebugAndroidTest assembleRelease bundleRelease lintDebug
+          gradle --no-daemon -q --continue assembleDebug assembleDebugAndroidTest assembleRelease bundleRelease
           rm -f "$RUNNER_TEMP/release.jks"
       - name: Collect, with a throwaway signature if there is no permanent key
         working-directory: android
@@ -186,6 +186,19 @@ jobs:
           name: reset-bell-android
           path: android/reset-bell-android.apk
           if-no-files-found: ignore
+
+  android-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v5
+      - working-directory: android
+        run: gradle --no-daemon -q lintDebug || { cat app/build/lint.txt; exit 1; }
 
   android-emulator:
     needs: android
@@ -225,7 +238,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, store-certification, macos, ios, ios-device, android-emulator]
+    needs: [windows, store-certification, macos, ios, ios-device, android-lint, android-emulator]
     runs-on: ubuntu-latest
     permissions:
       contents: write
