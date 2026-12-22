@@ -241,7 +241,9 @@ private fun LinkRow(text: String, detail: String?, enabled: Boolean = true, clic
     }
 }
 
-private fun Context.open(url: String?) = launch(Intent(Intent.ACTION_VIEW, Uri.parse(url ?: return)))
+private fun Context.open(url: String?) {
+    if (url != null) launch(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+}
 
 private fun Context.launch(intent: Intent) {
     try {

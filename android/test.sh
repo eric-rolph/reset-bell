@@ -1,5 +1,6 @@
 #!/bin/sh
-# Tests in a running emulator: first the test suite, then the finished release build as a user has it.
+# Tests the files in apks/ on a running emulator: first the test suite with the debug build, then the
+# finished release build as a user has it.
 set -eu
 cd "$(dirname "$0")"
 app=io.github.ericrolph.resetbell
@@ -9,22 +10,20 @@ adb wait-for-device
 adb shell setprop persist.sys.timezone America/Denver || true
 adb shell settings put global hidden_api_policy 1 || true
 adb logcat -c || true
-code=0
-gradle --no-daemon -q connectedDebugAndroidTest || code=$?
-adb pull /data/local/tmp/. shots/ >/dev/null 2>&1 || true
-rm -rf shots/perfd shots/lldb
-python3 - <<'P'
-import glob, xml.etree.ElementTree as E
-for f in glob.glob('app/build/outputs/androidTest-results/**/*.xml', recursive=True):
-    for t in E.parse(f).iter('testcase'):
-        bad = t.find('failure') if t.find('failure') is not None else t.find('error')
-        print('FAIL' if bad is not None else 'PASS', t.get('name'), t.get('time'), (bad.text or '')[:900] if bad is not None else '')
-P
-test $code -eq 0
+adb install -r apks/debug.apk
+adb install -r apks/test.apk
+adb shell am instrument -w $app.test/androidx.test.runner.AndroidJUnitRunner | tee tests.log | head -c 6000
+for name in 0-notification 1-latest 2-history 3-settings 4-dark 5-large-text failed; do
+  adb pull /data/local/tmp/$name.png shots/ >/dev/null 2>&1 || true
+done
+if ! grep -q "^OK (" tests.log; then
+  adb logcat -d | grep -E "AndroidRuntime|TestRunner|ResetBell" | tail -40
+  exit 1
+fi
 
 echo "--- the release build"
 adb uninstall $app >/dev/null 2>&1 || true
-adb install -r reset-bell.apk
+adb install -r apks/release.apk
 adb shell pm grant $app android.permission.POST_NOTIFICATIONS 2>/dev/null || true
 adb logcat -c || true
 adb shell am start -W -n $app/.MainActivity | grep -E "Status|TotalTime"
