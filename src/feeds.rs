@@ -7,6 +7,19 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 const MAX_FEED_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_TEXT_CHARS: usize = 220;
+/// Where official announcements appear. A notification that says "claim your reset" would be ideal
+/// for phishing, so links to anywhere else are dropped in case a tracker is ever compromised.
+const TRUSTED_SITES: [&str; 9] = [
+    "x.com",
+    "twitter.com",
+    "claude.com",
+    "claude.ai",
+    "anthropic.com",
+    "openai.com",
+    "chatgpt.com",
+    "google.com",
+    "antigravity.google",
+];
 
 pub struct Source {
     pub name: &'static str,
@@ -136,6 +149,7 @@ fn parse_entry(entry: roxmltree::Node, source: &Source) -> Option<Event> {
         date,
         url: safe_link(link),
         text: tidy(description),
+        scope: narrow_scope(description),
         usable_until,
         source: source.name.into(),
     })
@@ -156,21 +170,35 @@ fn provider_from(category: &str) -> Option<Provider> {
     }
 }
 
-/// Feed links are opened on click, so only plain https addresses are accepted.
 fn safe_link(link: &str) -> Option<String> {
     let link = link.trim();
-    let rest = link.strip_prefix("https://")?;
+    // A bare home page does not identify a reset, so there must be a path.
+    let (host, path) = link.strip_prefix("https://")?.split_once('/')?;
+    let host = host.to_ascii_lowercase();
+    let trusted = TRUSTED_SITES.iter().any(|site| {
+        host.strip_suffix(site).is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+    });
     let clean = link.len() <= 500
         && link
             .chars()
-            .all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\'' | '<' | '>' | '\\' | '`'));
-    // A bare home page does not identify a reset.
-    let has_path =
-        rest.split_once('/').is_some_and(|(host, path)| !host.is_empty() && !path.is_empty());
-    (clean && has_path).then(|| link.to_owned())
+            .all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\'' | '<' | '>' | '\\' | '`'))
+        && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'));
+    (trusted && clean && !path.is_empty()).then(|| link.to_owned())
 }
 
-/// Drops the labels trackers add around the announcement, link shorteners and extra whitespace.
+/// The plans a reset is limited to, or `None` when it is for everyone or the tracker does not say.
+fn narrow_scope(description: &str) -> Option<String> {
+    let (_, rest) = description.split_once("Scope: ")?;
+    let scope = rest.split(" · ").next()?.split([']', '\n', '(']).next()?.trim();
+    let lower = scope.to_lowercase();
+    let for_everyone = lower.split_whitespace().any(|word| word == "all")
+        || ["every", "not stated", "global", "subset", "work and codex", "codex and chatgpt"]
+            .iter()
+            .any(|general| lower.contains(general));
+    (!for_everyone && (2..=60).contains(&scope.chars().count())).then(|| scope.to_owned())
+}
+
+/// Drops the labels trackers add around the announcement, links and extra whitespace.
 fn tidy(description: &str) -> String {
     let mut text = description;
     if let Some((label, rest)) = text.strip_prefix('[').and_then(|t| t.split_once("] "))
@@ -195,8 +223,7 @@ fn tidy(description: &str) -> String {
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
         .replace("&amp;", "&");
-    let words: Vec<&str> =
-        text.split_whitespace().filter(|word| !word.starts_with("https://t.co/")).collect();
+    let words: Vec<&str> = text.split_whitespace().filter(|word| !word.contains("://")).collect();
     let text = words.join(" ");
     if text.chars().count() <= MAX_TEXT_CHARS {
         return text;
@@ -211,7 +238,7 @@ mod tests {
     use super::*;
 
     const RSS: &str = r#"<?xml version="1.0"?><rss version="2.0"><channel><title>T</title>
-      <item><title>Claude Banked Reset</title><link>https://example.com/articles/1-holiday</link>
+      <item><title>Claude Banked Reset</title><link>https://support.claude.com/articles/1-holiday</link>
         <category>Claude Code</category><pubDate>Mon, 21 Dec 2026 19:00:00 GMT</pubDate>
         <description>One reset to use &amp;amp; keep.
 
@@ -242,7 +269,8 @@ Scope: Pro, Max · Usable until: 2026-12-25T07:59:00.000Z · Source: @someone</d
         assert_eq!(events[0].kind, Kind::Saved);
         assert_eq!(events[0].text, "One reset to use & keep. It clears usage.");
         assert_eq!(events[0].usable_until, Some("2026-12-25T07:59:00Z".parse().unwrap()));
-        assert_eq!(events[0].url.as_deref(), Some("https://example.com/articles/1-holiday"));
+        assert_eq!(events[0].url.as_deref(), Some("https://support.claude.com/articles/1-holiday"));
+        assert_eq!(events[0].scope.as_deref(), Some("Pro, Max"));
 
         assert_eq!(events[1].kind, Kind::Announced);
         assert_eq!(events[1].text, "Landing tomorrow.");
@@ -251,6 +279,7 @@ Scope: Pro, Max · Usable until: 2026-12-25T07:59:00.000Z · Source: @someone</d
         assert_eq!(events[2].kind, Kind::Reset);
         assert_eq!(events[2].text, "For everyone!");
         assert_eq!(events[2].url, None, "unsafe link is dropped");
+        assert_eq!(events[2].scope, None);
     }
 
     #[test]
@@ -279,7 +308,9 @@ Scope: Pro, Max · Usable until: 2026-12-25T07:59:00.000Z · Source: @someone</d
 
     #[test]
     fn links() {
-        assert!(safe_link("https://x.com/a/status/1").is_some());
+        for good in ["https://x.com/a/status/1", "https://support.claude.com/en/articles/1"] {
+            assert!(safe_link(good).is_some(), "{good}");
+        }
         for bad in [
             "http://x.com/a",
             "file:///C:/x.exe",
@@ -290,6 +321,12 @@ Scope: Pro, Max · Usable until: 2026-12-25T07:59:00.000Z · Source: @someone</d
             "https://x.com/\"><script>",
             "ms-settings:privacy",
             "",
+            "https://claude-reset.example/claim",
+            "https://notx.com/a",
+            "https://x.com.evil.example/a",
+            "https://x.com@evil.example/a",
+            "https://x.com:8443/a",
+            "https://evil.example/x.com/a",
         ] {
             assert_eq!(safe_link(bad), None, "{bad}");
         }
@@ -300,5 +337,40 @@ Scope: Pro, Max · Usable until: 2026-12-25T07:59:00.000Z · Source: @someone</d
         let text = tidy(&"überraschung ".repeat(60));
         assert!(text.chars().count() <= MAX_TEXT_CHARS);
         assert!(text.ends_with("überraschung…"));
+    }
+
+    /// Connections break anywhere and trackers have bugs. Nothing they send may crash the app.
+    #[test]
+    fn damaged_feeds_never_crash() {
+        for feed in [RSS, ATOM] {
+            for (at, _) in feed.char_indices() {
+                let _ = parse(&feed[..at], &SOURCES[0]);
+                let _ = parse(&feed[at..], &SOURCES[0]);
+                for junk in ["<", "&", "]]>", "\u{0}", "é", "Scope: ", "Usable until: ", "[ · ] "]
+                {
+                    let _ = parse(&format!("{}{junk}{}", &feed[..at], &feed[at..]), &SOURCES[0]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn entity_bombs_are_refused() {
+        let bomb = r#"<!DOCTYPE r [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;&a;">]>
+            <rss><channel><item><title>&b;</title></item></channel></rss>"#;
+        assert!(parse(bomb, &SOURCES[0]).is_err());
+    }
+
+    #[test]
+    fn a_huge_feed_is_handled_quickly() {
+        let item = "<item><title>Codex Full Reset</title><category>Codex</category>\
+                    <pubDate>Mon, 21 Dec 2026 19:00:00 GMT</pubDate></item>";
+        let feed = format!("<rss><channel>{}</channel></rss>", item.repeat(12_000));
+        let start = std::time::Instant::now();
+        let events = parse(&feed, &SOURCES[0]).unwrap();
+        let mut state = crate::model::State { initialized: true, ..Default::default() };
+        let now = "2026-12-21T20:00:00Z".parse().unwrap();
+        assert_eq!(state.absorb(events, now).len(), 1);
+        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
     }
 }

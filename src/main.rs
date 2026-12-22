@@ -2,12 +2,12 @@
 
 mod app;
 mod feeds;
+mod messages;
 mod model;
 mod platform;
 mod store;
 
-use model::{Event, Provider, State};
-use platform::Toast;
+use model::{Provider, State};
 use std::{fs, path::PathBuf, process::ExitCode};
 
 const HELP: &str = "\
@@ -30,7 +30,7 @@ fn main() -> ExitCode {
         Some("--check") => check(),
         Some("--test-notification") => data_dir().and_then(|dir| {
             platform::register_app(&dir)?;
-            platform::show(sample_toast())?;
+            platform::show(messages::sample())?;
             platform::finish()?;
             println!("Notification sent.");
             Ok(())
@@ -104,7 +104,7 @@ fn check() -> Result<(), String> {
     for provider in Provider::ALL {
         match state.latest(provider) {
             Some(event) => {
-                let toast = toast_for(event);
+                let toast = messages::one(event);
                 println!("{}\n  {}\n  {}", toast.title, toast.body, toast.footer);
                 println!("  {}", toast.url.as_deref().unwrap_or("no link"));
             }
@@ -112,30 +112,4 @@ fn check() -> Result<(), String> {
         }
     }
     if working == 0 { Err("no tracker could be reached".into()) } else { Ok(()) }
-}
-
-fn local_time(time: chrono::DateTime<chrono::Utc>) -> String {
-    time.with_timezone(&chrono::Local).format("%b %-d, %-I:%M %p").to_string()
-}
-
-fn toast_for(event: &Event) -> Toast {
-    let body = match event.usable_until {
-        Some(until) => format!("Use it by {}. {}", local_time(until), event.text),
-        None => event.text.clone(),
-    };
-    Toast {
-        title: event.headline(),
-        body,
-        footer: format!("via {} · {}", event.source, local_time(event.date)),
-        url: event.url.clone(),
-    }
-}
-
-fn sample_toast() -> Toast {
-    Toast {
-        title: "Test: this is how a reset looks".into(),
-        body: "The announcement's text appears here. Click to open the original post.".into(),
-        footer: "Reset Bell".into(),
-        url: Some("https://github.com/eric-rolph/reset-bell".into()),
-    }
 }

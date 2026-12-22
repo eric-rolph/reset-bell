@@ -4,6 +4,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AnyThread, define_class, msg_send};
 use objc2_foundation::{NSBundle, NSError, NSString};
+use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification,
     UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
@@ -11,13 +12,11 @@ use objc2_user_notifications::{
     UNUserNotificationCenterDelegate,
 };
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::ptr::NonNull;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-
-const AGENT_ID: &str = "io.github.eric-rolph.reset-bell";
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -64,7 +63,7 @@ define_class!(
                 | UNNotificationPresentationOptions::Sound,));
         }
 
-        /// The announcement's address doubles as the notification's identifier.
+        /// The announcement's address travels in the notification's target identifier.
         #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
         fn did_receive(
             &self,
@@ -72,9 +71,11 @@ define_class!(
             response: &UNNotificationResponse,
             done: &DynBlock<dyn Fn()>,
         ) {
-            let id = response.notification().request().identifier().to_string();
-            if id.starts_with("https://") {
-                open_url(&id);
+            let url = response.notification().request().content().targetContentIdentifier();
+            if let Some(url) =
+                url.map(|url| url.to_string()).filter(|url| url.starts_with("https://"))
+            {
+                open_url(&url);
             }
             done.call(());
         }
@@ -118,7 +119,7 @@ fn describe(error: *mut NSError) -> String {
 
 pub fn show(toast: Toast) -> Result<()> {
     if !bundled() {
-        return show_with_script(&toast.title, &body_of(&toast));
+        return Err("macOS shows notifications only for the packaged Reset Bell.app".into());
     }
     UNFINISHED.fetch_add(1, Ordering::SeqCst);
     if let Some(waiting) = WAITING.lock().unwrap().as_mut() {
@@ -166,9 +167,14 @@ fn deliver(toast: &Toast) {
     let content = UNMutableNotificationContent::new();
     content.setTitle(&NSString::from_str(&title));
     content.setBody(&NSString::from_str(&body));
-    content.setSound(Some(&UNNotificationSound::defaultSound()));
+    if !toast.silent {
+        content.setSound(Some(&UNNotificationSound::defaultSound()));
+    }
+    if let Some(url) = &toast.url {
+        content.setTargetContentIdentifier(Some(&NSString::from_str(url)));
+    }
     let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
-        &NSString::from_str(toast.url.as_ref().unwrap_or(&title)),
+        &NSString::from_str(toast.tag),
         &content,
         None,
     );
@@ -178,9 +184,6 @@ fn deliver(toast: &Toast) {
         } else {
             // macOS refuses apps that were not opened through Finder, the Dock or `open`.
             eprintln!("notification not accepted:{}", describe(error));
-            if let Err(error) = show_with_script(&title, &body) {
-                eprintln!("fallback failed: {error}");
-            }
         }
         UNFINISHED.fetch_sub(1, Ordering::SeqCst);
     });
@@ -188,99 +191,36 @@ fn deliver(toast: &Toast) {
         .addNotificationRequest_withCompletionHandler(&request, Some(&added));
 }
 
-/// The text is passed as arguments, never as part of the script.
-fn show_with_script(title: &str, body: &str) -> Result<()> {
-    let status = Command::new("/usr/bin/osascript")
-        .args(["-e", "on run argv"])
-        .args(["-e", "display notification (item 2 of argv) with title (item 1 of argv)"])
-        .args(["-e", "end run", "--", title, body])
-        .stdout(Stdio::null())
-        .status()
-        .map_err(|e| e.to_string())?;
-    if status.success() { Ok(()) } else { Err(format!("osascript: {status}")) }
-}
-
 pub fn open_url(url: &str) {
     let _ = Command::new("/usr/bin/open").arg(url).status();
 }
 
-fn agent_path() -> Option<PathBuf> {
-    home().map(|home| home.join(format!("Library/LaunchAgents/{AGENT_ID}.plist")))
-}
-
-/// Goes through `open`, because macOS rejects notifications from a bundle that launchd starts
-/// directly.
-fn login_command() -> Result<Vec<String>> {
+/// Uses the system's own login items, which the user can also see and change in System Settings.
+fn login_item() -> Result<Retained<SMAppService>> {
     if !bundled() {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        return Ok(vec![exe.to_string_lossy().into_owned()]);
+        return Err("only the packaged Reset Bell.app can start at login".into());
     }
-    let bundle = NSBundle::mainBundle().bundlePath().to_string();
-    if bundle.contains("/AppTranslocation/") {
-        return Err(
-            "move Reset Bell to the Applications folder and open it from there first".into()
-        );
-    }
-    Ok(vec!["/usr/bin/open".into(), bundle])
-}
-
-fn agent_plist(command: &[String]) -> String {
-    let arguments: String = command
-        .iter()
-        .map(|part| part.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;"))
-        .map(|part| format!("<string>{part}</string>"))
-        .collect();
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>{AGENT_ID}</string>
-  <key>ProgramArguments</key><array>{arguments}</array>
-  <key>RunAtLoad</key><true/>
-</dict></plist>
-"#
-    )
+    // SAFETY: a plain factory method without preconditions.
+    Ok(unsafe { SMAppService::mainAppService() })
 }
 
 pub fn starts_at_login() -> bool {
-    let current = agent_path().and_then(|path| std::fs::read_to_string(path).ok());
-    matches!((current, login_command()), (Some(current), Ok(ours)) if current == agent_plist(&ours))
+    // SAFETY: reads a property.
+    login_item().is_ok_and(|item| unsafe { item.status() } == SMAppServiceStatus::Enabled)
 }
 
 pub fn set_start_at_login(enabled: bool) -> Result<()> {
-    let path = agent_path().ok_or("HOME is not set")?;
-    if enabled {
-        std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-        std::fs::write(path, agent_plist(&login_command()?)).map_err(|e| e.to_string())
-    } else {
-        match std::fs::remove_file(path) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
-            _ => Ok(()),
-        }
+    if !enabled && !starts_at_login() {
+        return Ok(());
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn login_item_is_a_valid_property_list() {
-        let command = ["/usr/bin/open".to_string(), "/Applications/A & <B>.app".to_string()];
-        let path = std::env::temp_dir().join(format!("reset-bell-{}.plist", std::process::id()));
-        std::fs::write(&path, agent_plist(&command)).unwrap();
-        let read = |key: &str| {
-            let output = Command::new("/usr/bin/plutil")
-                .args(["-extract", key, "raw", "-o", "-"])
-                .arg(&path)
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{key}");
-            String::from_utf8(output.stdout).unwrap().trim().to_owned()
-        };
-        assert_eq!(read("Label"), AGENT_ID);
-        assert_eq!(read("ProgramArguments.0"), command[0]);
-        assert_eq!(read("ProgramArguments.1"), command[1]);
-        std::fs::remove_file(path).unwrap();
+    let item = login_item()?;
+    // SAFETY: both only report problems through their error result.
+    let result = unsafe {
+        if enabled { item.registerAndReturnError() } else { item.unregisterAndReturnError() }
+    };
+    result.map_err(|e| e.localizedDescription().to_string())?;
+    if enabled && !starts_at_login() {
+        return Err("Allow Reset Bell in System Settings > General > Login Items.".into());
     }
+    Ok(())
 }

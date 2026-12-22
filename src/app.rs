@@ -1,9 +1,10 @@
 //! The tray (Windows) or menu bar (macOS) app.
 
 use crate::feeds::{self, SourceResult};
+use crate::messages::{self, day, local_time, problem};
 use crate::model::{Provider, State};
 use crate::platform::{self, Toast};
-use crate::{local_time, sample_toast, store, toast_for};
+use crate::store;
 use chrono::{DateTime, Utc};
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
@@ -34,12 +35,8 @@ pub fn run(dir: PathBuf) -> Result<(), String> {
     let _lock = match lock(&dir)? {
         Some(file) => file,
         None => {
-            platform::show(Toast {
-                title: "Reset Bell is already running".into(),
-                body: "Look for the bell in the system tray or menu bar.".into(),
-                footer: "Reset Bell".into(),
-                url: None,
-            })?;
+            let hint = "Look for the bell in the system tray or menu bar.".into();
+            platform::show(problem("Reset Bell is already running", hint))?;
             return platform::finish();
         }
     };
@@ -89,13 +86,17 @@ pub fn run(dir: PathBuf) -> Result<(), String> {
                         tray.status.set_text("Checking…");
                         let _ = check_now.send(());
                     }
-                    "test" => notify(sample_toast()),
+                    "test" => notify(messages::sample(), &state),
                     "login" => {
                         let wanted = tray.login.is_checked();
                         if let Err(error) = platform::set_start_at_login(wanted) {
                             tray.login.set_checked(!wanted);
-                            notify(problem("Could not change start at login", error));
+                            notify(problem("Could not change start at login", error), &state);
                         }
+                    }
+                    "sound" => {
+                        state.settings.sound = tray.sound.is_checked();
+                        save(&dir, &state);
                     }
                     "announced" => {
                         state.settings.announced = tray.announced.is_checked();
@@ -165,10 +166,8 @@ fn record(state: &mut State, results: Vec<SourceResult>) -> String {
     if working == 0 {
         if outage_is_news(state, now) {
             state.outage_reported = true;
-            notify(problem(
-                "No reset tracker can be reached",
-                "Reset Bell has had no answer for two days, so it may be missing resets.".into(),
-            ));
+            let body = "It has had no answer for two days, so it may be missing resets.".into();
+            notify(problem("Reset Bell cannot reach its trackers", body), state);
         }
         return "Offline or no tracker reachable".into();
     }
@@ -177,11 +176,9 @@ fn record(state: &mut State, results: Vec<SourceResult>) -> String {
     state.last_success = Some(now);
     state.outage_reported = false;
     let news = state.absorb(events, now);
-    if first_run {
-        notify(welcome(state));
-    }
-    for event in &news {
-        notify(toast_for(event));
+    let toast = if first_run { Some(messages::welcome(state, now)) } else { messages::news(&news) };
+    if let Some(toast) = toast {
+        notify(toast, state);
     }
     let checked = now.with_timezone(&chrono::Local).format("%-I:%M %p");
     format!("Checked {checked} ({working} of {total} trackers)")
@@ -191,24 +188,8 @@ fn outage_is_news(state: &State, now: DateTime<Utc>) -> bool {
     !state.outage_reported && state.last_success.is_some_and(|last| now - last > OUTAGE_AFTER)
 }
 
-fn welcome(state: &State) -> Toast {
-    let latest: Vec<String> = Provider::ALL
-        .iter()
-        .filter_map(|p| state.latest(*p).map(|e| format!("{} {}", p.name(), day(e.date))))
-        .collect();
-    Toast {
-        title: "Reset Bell is watching for resets".into(),
-        body: format!("Latest: {}.", latest.join(", ")),
-        footer: "Right-click the bell for options".into(),
-        url: None,
-    }
-}
-
-fn problem(title: &str, body: String) -> Toast {
-    Toast { title: title.into(), body, footer: "Reset Bell".into(), url: None }
-}
-
-fn notify(toast: Toast) {
+fn notify(mut toast: Toast, state: &State) {
+    toast.silent = !state.settings.sound;
     let title = toast.title.clone();
     if let Err(error) = platform::show(toast) {
         eprintln!("cannot show \"{title}\": {error}");
@@ -221,10 +202,6 @@ fn save(dir: &Path, state: &State) {
     }
 }
 
-fn day(time: DateTime<Utc>) -> String {
-    time.with_timezone(&chrono::Local).format("%b %-d").to_string()
-}
-
 struct ProviderRow {
     latest: MenuItem,
     enabled: CheckMenuItem,
@@ -234,6 +211,7 @@ struct Tray {
     icon: TrayIcon,
     status: MenuItem,
     login: CheckMenuItem,
+    sound: CheckMenuItem,
     announced: CheckMenuItem,
     providers: Vec<(Provider, ProviderRow)>,
 }
@@ -249,6 +227,7 @@ impl Tray {
             platform::starts_at_login(),
             None,
         );
+        let sound = CheckMenuItem::with_id("sound", "Play a sound", true, settings.sound, None);
         let announced = CheckMenuItem::with_id(
             "announced",
             "Resets announced in advance",
@@ -284,12 +263,13 @@ impl Tray {
         for (_, row) in &providers {
             menu.append(&row.latest)?;
         }
-        let items: [&dyn IsMenuItem; 9] = [
+        let items: [&dyn IsMenuItem; 10] = [
             &PredefinedMenuItem::separator(),
             &status,
             &MenuItem::with_id("check", "Check now", true, None),
             &PredefinedMenuItem::separator(),
             &notify_about,
+            &sound,
             &login,
             &MenuItem::with_id("test", "Send a test notification", true, None),
             &PredefinedMenuItem::separator(),
@@ -303,7 +283,7 @@ impl Tray {
         #[cfg(not(target_os = "macos"))]
         let builder = builder.with_icon(tray_image()?);
         let icon = builder.build()?;
-        let tray = Tray { icon, status, login, announced, providers };
+        let tray = Tray { icon, status, login, sound, announced, providers };
         tray.refresh(state, "Checking…");
         Ok(tray)
     }

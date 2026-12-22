@@ -1,6 +1,7 @@
 use super::Toast;
 use std::path::{Path, PathBuf};
 use windows::{
+    ApplicationModel::{Package, StartupTask, StartupTaskState},
     Data::Xml::Dom::XmlDocument,
     UI::Notifications::{NotificationSetting, ToastNotification, ToastNotificationManager},
     Win32::{
@@ -16,11 +17,19 @@ const APP_ID: &str = "ResetBell.App";
 const APP_KEY: &str = r"Software\Classes\AppUserModelId\ResetBell.App";
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "Reset Bell";
+/// Named in the Store package's manifest.
+const STARTUP_TASK: &str = "ResetBell";
 
 type Result<T> = std::result::Result<T, String>;
 
 fn text(error: impl std::fmt::Display) -> String {
     error.to_string()
+}
+
+/// Whether this copy came from the Microsoft Store. Its package then provides the name, the icon and
+/// start at login, and Windows removes all of its data with it.
+fn packaged() -> bool {
+    Package::Current().is_ok()
 }
 
 pub fn data_dir() -> Option<PathBuf> {
@@ -34,6 +43,9 @@ pub fn attach_console() {
 }
 
 pub fn register_app(data_dir: &Path) -> Result<()> {
+    if packaged() {
+        return Ok(());
+    }
     let icon = data_dir.join("icon.png");
     std::fs::write(&icon, include_bytes!("../../assets/icon-256.png")).map_err(text)?;
     let key = CURRENT_USER.create(APP_KEY).map_err(text)?;
@@ -49,8 +61,13 @@ pub fn show(toast: Toast) -> Result<()> {
     let document = XmlDocument::new().map_err(text)?;
     document.LoadXml(&HSTRING::from(toast_xml(&toast))).map_err(text)?;
     let notification = ToastNotification::CreateToastNotification(&document).map_err(text)?;
-    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))
-        .map_err(text)?;
+    notification.SetTag(&HSTRING::from(toast.tag)).map_err(text)?;
+    let notifier = if packaged() {
+        ToastNotificationManager::CreateToastNotifier()
+    } else {
+        ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))
+    }
+    .map_err(text)?;
     match notifier.Setting() {
         Ok(NotificationSetting::DisabledForApplication) => {
             return Err("notifications from Reset Bell are turned off in Windows Settings".into());
@@ -85,8 +102,9 @@ fn toast_xml(toast: &Toast) -> String {
         }
         None => Default::default(),
     };
+    let audio = if toast.silent { r#"<audio silent="true"/>"# } else { "" };
     format!(
-        r#"<toast{launch}><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text><text placement="attribution">{}</text></binding></visual>{action}</toast>"#,
+        r#"<toast{launch}><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text><text placement="attribution">{}</text></binding></visual>{action}{audio}</toast>"#,
         escape(&toast.title),
         escape(&toast.body),
         escape(&toast.footer),
@@ -118,12 +136,38 @@ fn run_command() -> Result<String> {
     Ok(format!("\"{}\"", std::env::current_exe().map_err(text)?.display()))
 }
 
+/// Runs on its own thread, because waiting for Windows would block the app's window thread.
+fn startup_task(change: Option<bool>) -> Result<StartupTaskState> {
+    std::thread::spawn(move || {
+        let task = StartupTask::GetAsync(&HSTRING::from(STARTUP_TASK))?.join()?;
+        match change {
+            Some(true) => task.RequestEnableAsync()?.join(),
+            Some(false) => task.Disable().and_then(|()| task.State()),
+            None => task.State(),
+        }
+    })
+    .join()
+    .map_err(|_| "the startup task could not be read".to_owned())?
+    .map_err(|e: windows::core::Error| e.to_string())
+}
+
 pub fn starts_at_login() -> bool {
+    if packaged() {
+        let state = startup_task(None);
+        return matches!(state, Ok(StartupTaskState::Enabled | StartupTaskState::EnabledByPolicy));
+    }
     let current = CURRENT_USER.open(RUN_KEY).and_then(|key| key.get_string(RUN_VALUE));
     matches!((current, run_command()), (Ok(current), Ok(ours)) if current == ours)
 }
 
 pub fn set_start_at_login(enabled: bool) -> Result<()> {
+    if packaged() {
+        return match (enabled, startup_task(Some(enabled))?) {
+            (true, StartupTaskState::Enabled | StartupTaskState::EnabledByPolicy) => Ok(()),
+            (true, _) => Err("Turn on Reset Bell in Settings > Apps > Startup.".into()),
+            (false, _) => Ok(()),
+        };
+    }
     let key = CURRENT_USER.create(RUN_KEY).map_err(text)?;
     if enabled {
         key.set_string(RUN_VALUE, run_command()?).map_err(text)
@@ -145,6 +189,8 @@ mod tests {
             body: "</text><action/>\u{0}\u{b}".into(),
             footer: "🚀".into(),
             url: Some("https://example.com/?a=1&b=2".into()),
+            tag: "t",
+            silent: true,
         };
         let xml = toast_xml(&toast);
         let doc = roxmltree::Document::parse(&xml).unwrap();
@@ -161,8 +207,15 @@ mod tests {
 
     #[test]
     fn toast_without_a_link_has_no_button() {
-        let toast = Toast { title: "t".into(), body: "b".into(), footer: "f".into(), url: None };
+        let toast = Toast {
+            url: None,
+            title: "t".into(),
+            body: "b".into(),
+            footer: "f".into(),
+            tag: "t",
+            silent: false,
+        };
         let xml = toast_xml(&toast);
-        assert!(!xml.contains("action") && !xml.contains("launch"));
+        assert!(!xml.contains("action") && !xml.contains("launch") && !xml.contains("silent"));
     }
 }
