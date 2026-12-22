@@ -129,7 +129,8 @@ final class CheckerTests: XCTestCase {
         XCTAssertEqual(ago(0), "just now")
         XCTAssertEqual(ago(-0.005), "just now", "a tracker's clock may be ahead")
         XCTAssertEqual(ago(0.125), "3 hours ago")
-        XCTAssertEqual(ago(3), "3 days ago")
+        // By the calendar, because a day with a change of the clocks does not have 24 hours.
+        XCTAssertEqual(Calendar.current.date(byAdding: .day, value: -3, to: now)!.ago(at: now), "3 days ago")
         for days in 6...40 {
             let text = ago(Double(days))
             XCTAssertFalse(text.contains("ago") || text.contains("last"), "\(days) days: \(text)")

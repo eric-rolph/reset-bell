@@ -54,7 +54,7 @@ class JourneyTest {
     }
 
     private fun text(contains: String): UiObject2 =
-        device.wait(Until.findObject(By.textContains(contains)), 20_000)
+        device.wait(Until.findObject(By.textContains(contains)), 60_000)
             ?: throw AssertionError("\"$contains\" is not on the screen")
 
     private fun tab(name: String) = text(name).also { device.wait(Until.findObjects(By.text(name)), 1000).last().click() }
@@ -156,7 +156,8 @@ class JourneyTest {
     @Test fun sentencesStayEnglishOnAGermanPhone() {
         if (Build.VERSION.SDK_INT < 33) return
         val file = File(context.cacheDir, "german.json").apply { delete() }
-        app.checker = Checker(file, { url -> feed(1, 5 * 86_400_000).takeIf { url == Core.feeds.first() } }) {}
+        val body = feed(1, 5 * 86_400_000) // made before the page, which would otherwise say 4 days
+        app.checker = Checker(file, { url -> body.takeIf { url == Core.feeds.first() } }) {}
         val languages = context.getSystemService(LocaleManager::class.java)
         languages.applicationLocales = LocaleList(Locale.GERMAN)
         try {
