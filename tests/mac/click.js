@@ -64,6 +64,7 @@ function banner(system, wanted, picture) {
     const place = attempt(() => center.windows(), []).map(search).find(found => found)
     // It slides in, so wait until it stands still.
     if (place && String(place) === String(last)) {
+      delay(1) // it is still fading in, and does not take clicks before that
       if (picture) shell.doShellScript(`screencapture -x '${picture}'`)
       click(place)
       return `clicked "${wanted}" at ${place}`
