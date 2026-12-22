@@ -32,11 +32,16 @@ adb shell uiautomator dump /sdcard/screen.xml >/dev/null
 adb shell cat /sdcard/screen.xml > screen.xml
 grep -o "Checked [^\"]*trackers" screen.xml
 adb shell input keyevent HOME
-job=$(adb shell dumpsys jobscheduler | grep -oE "JOB #u0a[0-9]+/[0-9]+.*$app" | head -1 | grep -oE "/[0-9]+" | head -1 | tr -d /)
-echo "background job: $job"
-test -n "$job"
-adb shell cmd jobscheduler run -f $app "$job"
+line=$(adb shell dumpsys jobscheduler | grep -E "JOB [^ ]*/[0-9]+:.*$app" | head -1)
+echo "background job: $line"
+job=$(echo "$line" | sed -E 's|.*JOB [^ ]*/([0-9]+):.*|\1|')
+test -n "$job" || { adb shell dumpsys jobscheduler | grep "$app" | head -20; exit 1; }
+# Since Android 14, WorkManager keeps its jobs in a namespace.
+space=
+case "$line" in *androidx.work.systemjobscheduler*) space="-n androidx.work.systemjobscheduler" ;; esac
+adb shell cmd jobscheduler run -f $space $app "$job"
 sleep 6
-adb logcat -d | grep -E "WM-|AndroidRuntime|FATAL" | tail -5 || true
+adb logcat -d | grep -E "WM-" | tail -5
+adb logcat -d | grep -qE "WM-.*(executed on JobScheduler|SUCCESS)"
 if adb logcat -d | grep -E "FATAL EXCEPTION|UnsatisfiedLinkError"; then exit 1; fi
 adb shell dumpsys meminfo $app | grep -E "TOTAL PSS|TOTAL:" || true
