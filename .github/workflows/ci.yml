@@ -146,16 +146,33 @@ jobs:
       - run: android/build-core.sh
       - name: Build
         working-directory: android
-        run: gradle --no-daemon -q --continue assembleDebug assembleDebugAndroidTest assembleRelease bundleRelease lintDebug
-      - name: Sign with a throwaway key
+        env:
+          # The permanent signing key, if this repository has one. Android only installs an update that
+          # is signed with the same key as the version before it.
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            export KEYSTORE="$RUNNER_TEMP/release.jks"
+            echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+          fi
+          gradle --no-daemon -q --continue assembleDebug assembleDebugAndroidTest assembleRelease bundleRelease lintDebug
+          rm -f "$RUNNER_TEMP/release.jks"
+      - name: Collect, with a throwaway signature if there is no permanent key
         working-directory: android
         run: |
           out=app/build/outputs
+          mkdir apks
           keytool -genkeypair -keystore test.jks -storepass throwaway -alias test -keyalg RSA -validity 9999 -dname CN=Test
           tools=$(ls -d "$ANDROID_HOME"/build-tools/3*.0 | sort -V | tail -1)
-          "$tools/zipalign" -c -P 16 4 $out/apk/release/app-release-unsigned.apk
-          mkdir apks
-          "$tools/apksigner" sign --ks test.jks --ks-pass pass:throwaway --out apks/release.apk $out/apk/release/app-release-unsigned.apk
+          "$tools/zipalign" -c -P 16 4 $out/apk/release/app-release*.apk
+          if [ -f $out/apk/release/app-release.apk ]; then
+            cp $out/apk/release/app-release.apk apks/release.apk
+            cp apks/release.apk reset-bell-android.apk
+          else
+            "$tools/apksigner" sign --ks test.jks --ks-pass pass:throwaway --out apks/release.apk $out/apk/release/app-release-unsigned.apk
+          fi
+          "$tools/apksigner" verify --print-certs apks/release.apk | head -1
           cp $out/apk/debug/app-debug.apk apks/debug.apk
           cp $out/apk/androidTest/debug/app-debug-androidTest.apk apks/test.apk
           ls -l apks $out/bundle/release
@@ -164,6 +181,11 @@ jobs:
           name: android-apks
           path: android/apks
           if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: reset-bell-android
+          path: android/reset-bell-android.apk
+          if-no-files-found: ignore
 
   android-emulator:
     needs: android
