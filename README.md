@@ -2,9 +2,9 @@
 
 # Reset Bell
 
-A desktop notification when Anthropic, OpenAI or Google resets usage limits for **Claude Code**,
-**Codex** or **Antigravity**. It runs in the Windows 11 system tray or the Mac menu bar, and there is
-an [iPhone app](ios) that you can build yourself until it is in the App Store.
+A notification when Anthropic, OpenAI or Google resets usage limits for **Claude Code**,
+**Codex** or **Antigravity**. It runs in the Windows 11 system tray, in the Mac menu bar, and on
+Android and iPhone.
 
 It covers resets the vendor gives to everyone, not your own 5-hour and weekly windows. It never
 asks for an account or reads your usage.
@@ -43,6 +43,9 @@ Applications. Open it once. macOS refuses, because Apple has not checked this ap
 Settings > Privacy & Security** and choose **Open Anyway**. When asked whether Reset Bell may send
 notifications, choose **Allow**.
 
+**Android 8 or later:** not in Google Play yet. You can build it yourself: run
+[`android/build-core.sh`](android/build-core.sh), then open the `android` folder in Android Studio.
+
 **iPhone, iOS 17 or later:** not in the App Store yet. With a Mac and Xcode you can
 [build it yourself](ios/build.sh).
 
@@ -66,7 +69,7 @@ open "/Applications/Reset Bell.app"
 
 ## Where the news comes from
 
-Every 10 minutes the app reads the public feeds of five independent trackers:
+Every 10 minutes the desktop app reads the public feeds of five independent trackers:
 
 - [quotareset.dev](https://quotareset.dev)
 - [antireset.au](https://antireset.au)
@@ -74,7 +77,11 @@ Every 10 minutes the app reads the public feeds of five independent trackers:
 - [si-reset.com](https://si-reset.com)
 - [claude-resets.com](https://claude-resets.com)
 
-They do most of the work, so please visit them. Each notification names the tracker it came from.
+Phones decide for themselves when an app may check in the background: Android about every 15 minutes,
+or less often while the phone lies unused, and iOS a few times a day. Opening the app always checks at
+once.
+
+The trackers do most of the work, so please visit them. Each notification names the tracker it came from.
 
 Trackers differ in speed and sometimes miss a reset, so one report is enough to notify you. Reports
 with the same link count as one reset. So do reports of the same kind for the same product within 19
@@ -111,8 +118,9 @@ Bell is allowed in the system's notification settings.
 
 `cargo test --workspace` runs the tests. [`core`](core/src) reads the feeds, decides what counts as
 the same reset and words the notifications, for all versions of the app. [`src`](src) is the Windows
-and Mac app and [`ios`](ios) the iPhone app. CI also runs the packaged apps on Windows, on a Mac and in
-the iPhone simulator, and Microsoft's store certification.
+and Mac app. [`ios`](ios) and [`android`](android) are the phone apps, which reach the core through
+[`bridge`](bridge/src). CI also runs the finished apps on Windows, on a Mac, in the iPhone simulator and
+on two versions of Android, and Microsoft's store certification.
 
 [`packaging/STORES.md`](packaging/STORES.md) describes the store submissions.
 

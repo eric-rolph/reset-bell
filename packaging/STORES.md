@@ -79,3 +79,18 @@ announcement in the browser. It concerns Windows in S mode and does not block a 
 4. iPhone: run `ios/build.sh`, open `ios/ResetBell.xcodeproj` in Xcode, choose your team, then
    Product > Archive > Distribute App.
 5. Try both through TestFlight before sending them to review.
+
+## Google Play
+
+1. Create a developer account at <https://play.google.com/console/signup> (one-time fee and an ID
+   check). A new personal account must first run a closed test in which at least 12 testers take part
+   for 14 days in a row.
+2. Make an upload key, keep it and its password somewhere safe outside this repository, and build:
+
+   ```sh
+   keytool -genkeypair -keystore reset-bell.jks -alias reset-bell -keyalg RSA -keysize 4096 -validity 10000
+   android/build-core.sh
+   cd android && KEYSTORE=/path/to/reset-bell.jks KEYSTORE_PASSWORD=... gradle bundleRelease
+   ```
+3. Upload `android/app/build/outputs/bundle/release/app-release.aab`.
+4. Data safety: no data collected or shared. Ads: none. Target age: 18 and over.
