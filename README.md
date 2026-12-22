@@ -4,7 +4,7 @@
 
 A desktop notification when Anthropic, OpenAI or Google resets usage limits for **Claude Code**,
 **Codex** or **Antigravity**. It runs in the Windows 11 system tray or the Mac menu bar, and there is
-an [iPhone app](ios).
+an [iPhone app](ios) that you can build yourself until it is in the App Store.
 
 It covers resets the vendor gives to everyone, not your own 5-hour and weekly windows. It never
 asks for an account or reads your usage.
@@ -31,16 +31,30 @@ After that you only hear about new ones.
 
 ## Install
 
-You need [Rust](https://rustup.rs) 1.89 or later.
+Get the latest version from [Releases](https://github.com/eric-rolph/reset-bell/releases/latest). It
+is free.
 
-**Windows**
+**Windows 11:** download `reset-bell.exe`, put it where you want to keep it, and open it.
+Windows warns about it because it is not signed by a registered developer: choose **More info**, then
+**Run anyway**.
+
+**Mac, macOS 13 or later:** download `reset-bell-macos.zip`, open it, and drag Reset Bell to
+Applications. Open it once. macOS refuses, because Apple has not checked this app. Then go to **System
+Settings > Privacy & Security** and choose **Open Anyway**. When asked whether Reset Bell may send
+notifications, choose **Allow**.
+
+**iPhone, iOS 17 or later:** not in the App Store yet. With a Mac and Xcode you can
+[build it yourself](ios/build.sh).
+
+To avoid the warnings, build the app yourself with [Rust](https://rustup.rs) 1.89 or later. On
+Windows:
 
 ```powershell
 cargo install --git https://github.com/eric-rolph/reset-bell
 reset-bell
 ```
 
-**Mac**
+On a Mac:
 
 ```sh
 git clone https://github.com/eric-rolph/reset-bell
@@ -49,13 +63,6 @@ packaging/macos.sh
 cp -R "dist/Reset Bell.app" /Applications/
 open "/Applications/Reset Bell.app"
 ```
-
-macOS asks once whether Reset Bell may send notifications. Choose **Allow**. Always start it from
-Finder, the Dock or `open`: macOS rejects notifications from an app started directly in a shell.
-
-If you are signed in to GitHub, you can also download a ready-made build from the latest
-[CI run](https://github.com/eric-rolph/reset-bell/actions/workflows/ci.yml). These builds are not
-signed by a registered developer, so Windows SmartScreen and macOS Gatekeeper warn about them.
 
 ## Where the news comes from
 

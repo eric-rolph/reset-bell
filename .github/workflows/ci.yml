@@ -98,8 +98,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
       - run: brew install xcodegen
-      - run: ios/build.sh
+      - run: ios/build.sh aarch64-apple-ios-sim
       - name: Test in the simulator
+        timeout-minutes: 15
         run: |
           phone=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("iPhone.*Pro Max"))] | last | .udid')
           set -o pipefail
@@ -108,11 +109,6 @@ jobs:
       - name: Export the screenshots
         if: always()
         run: xcrun xcresulttool export attachments --path result.xcresult --output-path shots
-      - name: Build for real phones
-        run: |
-          set -o pipefail
-          xcodebuild build -project ios/ResetBell.xcodeproj -scheme ResetBell -configuration Release \
-            -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO | grep -E "error:|\*\*"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -120,9 +116,23 @@ jobs:
           path: shots
           if-no-files-found: ignore
 
+  ios-device:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: brew install xcodegen
+      - run: ios/build.sh aarch64-apple-ios
+      - name: Build for real phones
+        run: |
+          set -o pipefail
+          xcodebuild build -project ios/ResetBell.xcodeproj -scheme ResetBell -configuration Release \
+            -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO | grep -E "error:|\*\*"
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, store-certification, macos, ios]
+    needs: [windows, store-certification, macos, ios, ios-device]
     runs-on: ubuntu-latest
     permissions:
       contents: write
