@@ -80,14 +80,14 @@ class JourneyTest {
             assertFalse(Notifier.enabled(context))
             assertFalse("must not ask before the tap", device.hasObject(By.text("Allow")))
             text("Turn on notifications").click()
-            text("Allow").click()
+            device.wait(Until.findObject(By.text("Allow")), 10_000).click()
             assertTrue(device.wait(Until.gone(By.text("Turn on notifications")), 5000))
         }
         assertTrue(Notifier.enabled(context))
         device.pressHome()
 
         body = feed(2, 60_000)
-        fun background() = runBlocking { TestListenableWorkerBuilder<CheckWorker>(context).build().doWork() }
+        fun background() = runBlocking { TestListenableWorkerBuilder<CheckWorker>(app).build().doWork() }
         assertEquals(ListenableWorker.Result.success(), background())
         background() // finds nothing new
         device.openNotification()
@@ -118,15 +118,12 @@ class JourneyTest {
         tab("Settings")
         text("Notify me about")
         shot("3-settings")
-        val sound = text("Resets announced in advance").parent.findObject(By.checkable(true))
-            ?: device.findObjects(By.checkable(true)).last()
-        val before = sound.isChecked
-        text("Resets announced in advance").click()
-        device.waitForIdle()
-        assertEquals(!before, app.checker.state.value.settings.announced)
-        text("Resets announced in advance").click()
-        device.waitForIdle()
-        assertEquals(before, app.checker.state.value.settings.announced)
+        for (wanted in listOf(false, true)) {
+            text("Resets announced in advance").click()
+            for (i in 1..50) if (app.checker.state.value.settings.announced != wanted) Thread.sleep(100)
+            assertEquals(wanted, app.checker.state.value.settings.announced)
+            Thread.sleep(500) // a quick second tap would count as a double tap
+        }
         tab("Latest")
         device.executeShellCommand("cmd uimode night yes")
         Thread.sleep(2000)

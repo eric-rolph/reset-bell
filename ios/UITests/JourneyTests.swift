@@ -27,7 +27,8 @@ final class JourneyTests: XCTestCase {
         XCTAssertTrue(turnOn.waitForNonExistence(timeout: 10))
 
         // Pulling down checks again, and this time there is a new reset.
-        app.swipeDown()
+        let top = app.staticTexts["Reset Bell"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 3))
+        top.press(forDuration: 0.1, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 450)), withVelocity: .slow, thenHoldForDuration: 0.3)
         let banner = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Codex limits reset'")).firstMatch
         XCTAssertTrue(banner.waitForExistence(timeout: 20))
         shot("banner")
