@@ -20,8 +20,11 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 const CHECK_EVERY: Duration = Duration::from_secs(10 * 60);
 /// Used when no tracker answered, for example right after waking from sleep.
 const RETRY_AFTER: Duration = Duration::from_secs(2 * 60);
+const RETRIES: u32 = 5;
 /// Without this the app would look fine while every tracker had moved or shut down.
 const OUTAGE_AFTER: chrono::Duration = chrono::Duration::hours(48);
+/// Over an hour of trying. A computer that was off for days is not online the moment it starts.
+const OUTAGE_CHECKS: u32 = 12;
 
 enum Message {
     Menu(String),
@@ -133,9 +136,11 @@ pub fn lock(dir: &Path) -> Result<Option<File>, String> {
 }
 
 fn check_regularly(proxy: EventLoopProxy<Message>, requests: mpsc::Receiver<()>) {
+    let mut failures = 0;
     loop {
         let results = fetch::fetch_all();
-        let wait = if results.iter().any(|(_, r)| r.is_ok()) { CHECK_EVERY } else { RETRY_AFTER };
+        failures = if results.iter().any(|(_, r)| r.is_ok()) { 0 } else { failures + 1 };
+        let wait = wait_after(failures);
         if proxy.send_event(Message::Checked(results)).is_err() {
             return;
         }
@@ -145,6 +150,10 @@ fn check_regularly(proxy: EventLoopProxy<Message>, requests: mpsc::Receiver<()>)
         // Several clicks on "Check now" need only one check.
         while requests.try_recv().is_ok() {}
     }
+}
+
+fn wait_after(failures: u32) -> Duration {
+    if (1..=RETRIES).contains(&failures) { RETRY_AFTER } else { CHECK_EVERY }
 }
 
 /// Updates the state, shows notifications and returns the status line for the menu.
@@ -163,6 +172,7 @@ fn record(state: &mut State, results: Vec<SourceResult>) -> String {
         }
     }
     if working == 0 {
+        state.failed_checks = state.failed_checks.saturating_add(1);
         if outage_is_news(state, now) {
             state.outage_reported = true;
             let body = "It has had no answer for two days, so it may be missing resets.".into();
@@ -174,6 +184,7 @@ fn record(state: &mut State, results: Vec<SourceResult>) -> String {
     let first_run = !state.initialized;
     state.last_success = Some(now);
     state.outage_reported = false;
+    state.failed_checks = 0;
     let news = state.absorb(events, now);
     let toast = if first_run { Some(messages::welcome(state, now)) } else { messages::news(&news) };
     if let Some(toast) = toast {
@@ -184,7 +195,9 @@ fn record(state: &mut State, results: Vec<SourceResult>) -> String {
 }
 
 fn outage_is_news(state: &State, now: DateTime<Utc>) -> bool {
-    !state.outage_reported && state.last_success.is_some_and(|last| now - last > OUTAGE_AFTER)
+    !state.outage_reported
+        && state.failed_checks >= OUTAGE_CHECKS
+        && state.last_success.is_some_and(|last| now - last > OUTAGE_AFTER)
 }
 
 fn notify(mut toast: Toast, state: &State) {
@@ -326,7 +339,7 @@ mod tests {
     #[test]
     fn an_outage_is_reported_once_after_two_days() {
         let now: DateTime<Utc> = "2026-12-20T00:00:00Z".parse().unwrap();
-        let mut state = State::default();
+        let mut state = State { failed_checks: OUTAGE_CHECKS, ..Default::default() };
         assert!(!outage_is_news(&state, now), "never worked, so nothing was lost");
         state.last_success = Some(now - chrono::Duration::hours(47));
         assert!(!outage_is_news(&state, now));
@@ -334,5 +347,29 @@ mod tests {
         assert!(outage_is_news(&state, now));
         state.outage_reported = true;
         assert!(!outage_is_news(&state, now));
+    }
+
+    #[test]
+    fn a_computer_back_from_days_off_is_not_an_outage() {
+        let mut state = State {
+            initialized: true,
+            last_success: Some(Utc::now() - chrono::Duration::days(5)),
+            ..Default::default()
+        };
+        let failed = || vec![("tracker", Err("offline".to_string()))];
+        for _ in 1..OUTAGE_CHECKS {
+            record(&mut state, failed());
+            assert!(!state.outage_reported);
+        }
+        record(&mut state, vec![("tracker", Ok(Vec::new()))]);
+        assert_eq!(state.failed_checks, 0);
+    }
+
+    #[test]
+    fn retries_soon_after_a_failure_but_not_forever() {
+        assert_eq!(wait_after(0), CHECK_EVERY);
+        assert_eq!(wait_after(1), RETRY_AFTER);
+        assert_eq!(wait_after(RETRIES), RETRY_AFTER);
+        assert_eq!(wait_after(RETRIES + 1), CHECK_EVERY);
     }
 }

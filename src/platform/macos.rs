@@ -75,6 +75,7 @@ define_class!(
             if let Some(url) =
                 url.map(|url| url.to_string()).filter(|url| url.starts_with("https://"))
             {
+                eprintln!("opening {url}");
                 open_url(&url);
             }
             done.call(());

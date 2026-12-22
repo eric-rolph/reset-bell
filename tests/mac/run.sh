@@ -1,6 +1,6 @@
 #!/bin/sh
-# Opens the built app like a user would, allows its notifications and checks that macOS shows them,
-# on the first run and when started at login. For throwaway CI machines only: it changes settings.
+# Uses the built app like a person would: allows its notifications, clicks its menu and a banner, and
+# starts it at login. For throwaway CI machines only: it changes settings and moves the mouse.
 set -eu
 cd "$(dirname "$0")/../.."
 app="/Applications/Reset Bell.app"
@@ -14,31 +14,65 @@ cp -R "dist/Reset Bell.app" "$app"
 launchctl load -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist
 sleep 4
 
+# Exactly this many notifications, no more and no fewer.
 delivered() {
   cat "$1"
   if grep -E "not accepted|turned off|error=" "$1"; then exit 1; fi
-  test "$(grep -c "notification delivered" "$1")" -ge "$2"
+  count=$(grep -c "notification delivered" "$1" || true)
+  if test "$count" -ne "$2"; then echo "expected $2 notifications, got $count"; exit 1; fi
 }
+menu() { osascript -l JavaScript tests/mac/click.js menu "$@"; }
+stop() { pkill -x reset-bell; sleep 1; }
 
 echo "--- first run"
 open --stderr "$PWD/first.log" "$app"
 sleep 8
 test -f "$state" # in the sandbox, and the trackers could be read from there
-if grep "notification delivered" first.log; then echo "delivered without permission"; exit 1; fi
+delivered first.log 0 # nothing before the user allows it
 osascript tests/mac/allow.applescript
 for i in 1 2 3; do screencapture -x "shots/first-run-$i.png"; sleep 1; done
 delivered first.log 1
-pkill -x reset-bell
-sleep 1
+stop
 
 echo "--- restart: nothing new, so nothing to say"
 open --stderr "$PWD/restart.log" "$app"
 sleep 8
 delivered restart.log 0
-pkill -x reset-bell
-sleep 1
 
-echo "--- start at login, with a newest reset it has not seen"
+echo "--- menu"
+menu | tee menu.txt
+grep -q "^\[ \] Start at login" menu.txt
+grep -q "5 trackers" menu.txt
+for i in 1 2 3; do menu "Check now" > menu.txt; done
+sleep 6
+delivered restart.log 0
+
+echo "--- a click on a notification opens the announcement"
+menu "Send a test notification" > menu.txt
+sleep 1
+screencapture -x shots/test-notification.png
+osascript -l JavaScript tests/mac/click.js banner "Test: this is how a reset looks"
+sleep 6
+screencapture -x shots/clicked.png
+delivered restart.log 1
+grep "opening https://github.com/eric-rolph/reset-bell" restart.log
+pgrep -x Safari
+pkill -x Safari
+
+echo "--- start at login, on and off again"
+menu "Start at login" > menu.txt
+sleep 2
+screencapture -x shots/login-item.png
+menu | grep "\[x\] Start at login"
+menu "Start at login" > menu.txt
+sleep 2
+menu | grep "\[ \] Start at login"
+delivered restart.log 1
+menu "Quit Reset Bell" > menu.txt
+sleep 2
+if pgrep -x reset-bell; then echo "still running after Quit"; exit 1; fi
+
+echo "--- opened at login, with a newest reset it has not seen"
 jq '.events |= (sort_by(.date) | reverse | .[1:]) | .last_success = null' "$state" > state.tmp
 cp state.tmp "$state"
 cat > login.plist <<P
@@ -48,8 +82,6 @@ cat > login.plist <<P
 <key>RunAtLoad</key><true/></dict></plist>
 P
 launchctl bootstrap "gui/$(id -u)" login.plist
-sleep 8
-screencapture -x shots/login.png
-delivered login.log 0
-pgrep -x reset-bell
-pkill -x reset-bell
+for i in 1 2 3 4; do sleep 2; screencapture -x "shots/login-$i.png"; done
+delivered login.log 1
+stop

@@ -130,6 +130,9 @@ pub struct State {
     pub initialized: bool,
     pub last_success: Option<DateTime<Utc>>,
     pub outage_reported: bool,
+    /// Failed checks in a row since the app started.
+    #[serde(skip)]
+    pub failed_checks: u32,
     /// Every known event, newest first.
     pub events: Vec<Event>,
 }
