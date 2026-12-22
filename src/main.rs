@@ -8,7 +8,7 @@ mod store;
 
 use model::{Event, Provider, State};
 use platform::Toast;
-use std::{fs, path::PathBuf, process::ExitCode, time::Duration};
+use std::{fs, path::PathBuf, process::ExitCode};
 
 const HELP: &str = "\
 Reset Bell: notifications when Claude Code, Codex or Antigravity limits are reset
@@ -30,9 +30,8 @@ fn main() -> ExitCode {
         Some("--check") => check(),
         Some("--test-notification") => data_dir().and_then(|dir| {
             platform::register_app(&dir)?;
-            platform::show(&sample_toast())?;
-            // macOS delivers in the background.
-            std::thread::sleep(Duration::from_secs(if cfg!(target_os = "macos") { 5 } else { 1 }));
+            platform::show(sample_toast())?;
+            platform::finish()?;
             println!("Notification sent.");
             Ok(())
         }),

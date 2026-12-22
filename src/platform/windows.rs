@@ -45,9 +45,9 @@ pub fn unregister_app() {
     let _ = CURRENT_USER.remove_tree(APP_KEY);
 }
 
-pub fn show(toast: &Toast) -> Result<()> {
+pub fn show(toast: Toast) -> Result<()> {
     let document = XmlDocument::new().map_err(text)?;
-    document.LoadXml(&HSTRING::from(toast_xml(toast))).map_err(text)?;
+    document.LoadXml(&HSTRING::from(toast_xml(&toast))).map_err(text)?;
     let notification = ToastNotification::CreateToastNotification(&document).map_err(text)?;
     let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))
         .map_err(text)?;
@@ -62,6 +62,12 @@ pub fn show(toast: &Toast) -> Result<()> {
         _ => {}
     }
     notifier.Show(&notification).map_err(text)
+}
+
+/// Gives Windows a moment to take over the notification before the process exits.
+pub fn finish() -> Result<()> {
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    Ok(())
 }
 
 /// Protocol activation lets Windows open the link itself, so clicks still work from the

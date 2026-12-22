@@ -34,12 +34,13 @@ pub fn run(dir: PathBuf) -> Result<(), String> {
     let _lock = match lock(&dir)? {
         Some(file) => file,
         None => {
-            return platform::show(&Toast {
+            platform::show(Toast {
                 title: "Reset Bell is already running".into(),
                 body: "Look for the bell in the system tray or menu bar.".into(),
                 footer: "Reset Bell".into(),
                 url: None,
-            });
+            })?;
+            return platform::finish();
         }
     };
 
@@ -88,12 +89,12 @@ pub fn run(dir: PathBuf) -> Result<(), String> {
                         tray.status.set_text("Checking…");
                         let _ = check_now.send(());
                     }
-                    "test" => notify(&sample_toast()),
+                    "test" => notify(sample_toast()),
                     "login" => {
                         let wanted = tray.login.is_checked();
                         if let Err(error) = platform::set_start_at_login(wanted) {
                             tray.login.set_checked(!wanted);
-                            notify(&problem("Could not change start at login", error));
+                            notify(problem("Could not change start at login", error));
                         }
                     }
                     "announced" => {
@@ -164,7 +165,7 @@ fn record(state: &mut State, results: Vec<SourceResult>) -> String {
     if working == 0 {
         if outage_is_news(state, now) {
             state.outage_reported = true;
-            notify(&problem(
+            notify(problem(
                 "No reset tracker can be reached",
                 "Reset Bell has had no answer for two days, so it may be missing resets.".into(),
             ));
@@ -177,10 +178,10 @@ fn record(state: &mut State, results: Vec<SourceResult>) -> String {
     state.outage_reported = false;
     let news = state.absorb(events, now);
     if first_run {
-        notify(&welcome(state));
+        notify(welcome(state));
     }
     for event in &news {
-        notify(&toast_for(event));
+        notify(toast_for(event));
     }
     let checked = now.with_timezone(&chrono::Local).format("%-I:%M %p");
     format!("Checked {checked} ({working} of {total} trackers)")
@@ -207,9 +208,10 @@ fn problem(title: &str, body: String) -> Toast {
     Toast { title: title.into(), body, footer: "Reset Bell".into(), url: None }
 }
 
-fn notify(toast: &Toast) {
+fn notify(toast: Toast) {
+    let title = toast.title.clone();
     if let Err(error) = platform::show(toast) {
-        eprintln!("cannot show \"{}\": {error}", toast.title);
+        eprintln!("cannot show \"{title}\": {error}");
     }
 }
 
