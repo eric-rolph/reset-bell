@@ -5,9 +5,10 @@
 //                                                     takes a picture, then clicks this notification
 ObjC.import('CoreGraphics')
 
-function click(element) {
-  const [x, y] = element.position()
-  const [width, height] = element.size()
+// Elements are looked up again on every use and may be gone by then, so keep the place instead.
+const placeOf = element => [...element.position(), ...element.size()]
+
+function click([x, y, width, height]) {
   const point = $.CGPointMake(x + width / 2, y + height / 2)
   for (const type of [$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) {
     $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent($(), type, point, $.kCGMouseButtonLeft))
@@ -28,7 +29,7 @@ function menu(system, wanted) {
     icon = attempt(() => app.menuBars().flatMap(bar => bar.menuBarItems())[0])
   }
   if (!icon) throw new Error(attempt(() => app.exists(), false) ? 'no icon in the menu bar' : 'the app is gone')
-  click(icon)
+  click(placeOf(icon))
   delay(1)
   const items = icon.menus[0].menuItems()
   const lines = items.map(item => {
@@ -36,7 +37,7 @@ function menu(system, wanted) {
     return `${mark ? '[x]' : '[ ]'} ${attempt(() => item.name(), '') || '---'}`
   })
   const found = items.find((_, i) => wanted && lines[i].slice(4) === wanted)
-  if (found) click(found)
+  if (found) click(placeOf(found))
   else system.keyCode(53) // Escape
   if (wanted && !found) throw new Error(`no "${wanted}" in:\n${lines.join('\n')}`)
   delay(0.5)
@@ -44,34 +45,31 @@ function menu(system, wanted) {
 }
 
 function banner(system, wanted, picture) {
-  let texts = []
-  // The innermost element with the text, which is the banner itself or a part of it.
+  let texts
   const search = element => {
     for (const child of attempt(() => element.uiElements(), [])) {
-      const found = search(child)
-      if (found) return found
+      const place = search(child)
+      if (place) return place
     }
     const own = ['name', 'description', 'value'].map(key => attempt(() => String(element[key]()), ''))
     texts.push(own.join(' '))
-    return own.some(text => text.includes(wanted)) ? element : undefined
+    return own.some(text => text.includes(wanted)) ? attempt(() => placeOf(element)) : undefined
   }
   const center = system.processes.whose({ bundleIdentifier: 'com.apple.notificationcenterui' })[0]
-  const place = element => [...element.position(), ...element.size()].join(' ')
-  for (let i = 0; i < 20; i++) {
+  const shell = Application.currentApplication()
+  shell.includeStandardAdditions = true
+  let last
+  for (let i = 0; i < 30; i++) {
     texts = []
-    for (const window of attempt(() => center.windows(), [])) {
-      const found = search(window)
-      if (!found) continue
-      // It slides in, so wait until it stands still.
-      for (let last; last !== (last = place(found)); ) delay(0.5)
-      const me = Application.currentApplication()
-      me.includeStandardAdditions = true
-      if (picture) me.doShellScript(`screencapture -x '${picture}'`)
-      const what = `${found.role()} at ${place(found)}`
-      click(found)
-      return `clicked "${wanted}", ${what}`
+    const place = attempt(() => center.windows(), []).map(search).find(found => found)
+    // It slides in, so wait until it stands still.
+    if (place && String(place) === String(last)) {
+      if (picture) shell.doShellScript(`screencapture -x '${picture}'`)
+      click(place)
+      return `clicked "${wanted}" at ${place}`
     }
-    delay(0.5)
+    last = place
+    delay(0.2)
   }
   throw new Error(`no notification with "${wanted}" in:\n${texts.join('\n')}`)
 }
