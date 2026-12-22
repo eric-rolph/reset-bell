@@ -81,7 +81,7 @@ object Notifier {
 /** Android runs it about every 15 minutes, and less often while the phone lies unused. */
 class CheckWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
-        // Without permission to notify, a check would only cost battery. Opening the app always checks.
+        // Without permission to notify, a check would only cost battery. Opening the app checks anyway.
         if (Notifier.enabled(applicationContext)) (applicationContext as ResetBellApp).checker.check()
         return Result.success()
     }

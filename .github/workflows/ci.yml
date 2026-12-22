@@ -111,6 +111,16 @@ jobs:
       - name: Export the screenshots
         if: always()
         run: xcrun xcresulttool export attachments --path result.xcresult --output-path shots
+      - name: Dark mode and very large text
+        run: |
+          phone=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("iPhone.*Pro Max"))] | last | .udid')
+          xcrun simctl bootstatus "$phone" -b
+          app=io.github.eric-rolph.reset-bell.ios
+          picture() { xcrun simctl launch --terminate-running-process "$phone" $app; sleep 8; xcrun simctl io "$phone" screenshot "shots/$1.png"; }
+          xcrun simctl ui "$phone" appearance dark
+          picture dark
+          xcrun simctl ui "$phone" content_size accessibility-extra-large
+          picture large-text
       - uses: actions/upload-artifact@v7
         if: always()
         with:

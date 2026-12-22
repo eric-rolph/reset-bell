@@ -302,7 +302,7 @@ private fun SettingsPage(settings: Settings, change: (Settings) -> Unit, modifie
                 Toggle("Antigravity", settings.antigravity) { change(settings.copy(antigravity = it)) }
                 Toggle("Resets announced in advance", settings.announced) { change(settings.copy(announced = it)) }
             }
-            Note("Android checks about every 15 minutes, and less often while the phone lies unused. A notification can therefore arrive late. Opening the app always checks at once.")
+            Note("Android checks about every 15 minutes, and less often while the phone lies unused. A notification can therefore arrive late. Opening the app checks at once.")
         }
         item {
             Section("Notifications") {

@@ -31,6 +31,7 @@ final class JourneyTests: XCTestCase {
         top.press(forDuration: 0.1, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 450)), withVelocity: .slow, thenHoldForDuration: 0.3)
         let banner = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Codex limits reset'")).firstMatch
         XCTAssertTrue(banner.waitForExistence(timeout: 20))
+        Thread.sleep(forTimeInterval: 1) // it slides in
         shot("banner")
     }
 
@@ -53,12 +54,6 @@ final class JourneyTests: XCTestCase {
         XCTAssertTrue(app.switches["Play a sound"].waitForExistence(timeout: 10))
         shot("3-settings")
         audit(app, "Settings")
-        app.terminate()
-        XCUIDevice.shared.appearance = .dark
-        defer { XCUIDevice.shared.appearance = .light }
-        app.launch()
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'just now'")).firstMatch.waitForExistence(timeout: 40))
-        shot("4-dark")
     }
 
     /// Apple's own accessibility checks: contrast, larger text, labels and touch targets.

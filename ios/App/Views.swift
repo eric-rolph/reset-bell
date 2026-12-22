@@ -150,7 +150,7 @@ struct SettingsView: View {
                 Section {
                     Toggle("Play a sound", isOn: $checker.settings.sound)
                 } footer: {
-                    Text("iOS decides when apps may check in the background, usually a few times a day for apps you open regularly. A notification can therefore arrive hours after a reset. Opening the app always checks at once.")
+                    Text("iOS decides when apps may check in the background, usually a few times a day for apps you open regularly. A notification can therefore arrive hours after a reset. Opening the app checks at once.")
                         .foregroundStyle(Color.quiet)
                 }
                 Section {
