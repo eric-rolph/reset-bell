@@ -152,7 +152,9 @@ fn narrow_scope(description: &str) -> Option<String> {
     let (_, rest) = description.split_once("Scope: ")?;
     let scope = rest.split(" · ").next()?.split([']', '\n', '(']).next()?.trim();
     let lower = scope.to_lowercase();
-    let for_everyone = lower.split_whitespace().any(|word| word == "all")
+    let for_everyone = ["antigravity", "claude", "claude code", "codex"]
+        .contains(&lower.trim_end_matches(" users"))
+        || lower.split_whitespace().any(|word| word == "all")
         || ["every", "not stated", "global", "subset", "work and codex", "codex and chatgpt"]
             .iter()
             .any(|general| lower.contains(general));
@@ -255,6 +257,27 @@ Scope: Pro, Max · Usable until: 2026-12-25T07:59:00.000Z · Source: @someone</d
         assert_eq!(events[0].provider, Provider::Codex);
         assert_eq!(events[0].kind, Kind::Reset);
         assert_eq!(events[0].url.as_deref(), Some("https://x.com/a/status/100"));
+    }
+
+    #[test]
+    fn only_real_limits_count_as_scope() {
+        for general in [
+            "antigravity",
+            "Codex users (once)",
+            "all paid plans",
+            "everyone's accounts",
+            "not stated",
+        ] {
+            assert_eq!(
+                narrow_scope(&format!("Reset. Scope: {general} · Source: @a")),
+                None,
+                "{general}"
+            );
+        }
+        assert_eq!(
+            narrow_scope("[Codex · Scope: Claude Max plans] Hi").as_deref(),
+            Some("Claude Max plans")
+        );
     }
 
     #[test]
