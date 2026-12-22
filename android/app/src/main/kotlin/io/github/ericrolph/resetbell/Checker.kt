@@ -122,7 +122,8 @@ class Checker(
     }
 }
 
-private const val MAX_BYTES = 2 * 1024 * 1024
+/** The same limit as in the core. A broken tracker may send without end. */
+private const val MAX_BYTES = 256 * 1024
 private const val MAX_MILLISECONDS = 30_000L
 
 private suspend fun downloadFeed(address: String): String? = withContext(Dispatchers.IO) {

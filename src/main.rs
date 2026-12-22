@@ -17,15 +17,20 @@ Usage: reset-bell [option]
   --check               print the latest resets and the state of each tracker
   --test-notification   show a sample notification
   --uninstall           remove settings, start at login and the Windows registration
+  --licenses            print the licenses of the software that this app contains
   --version             print the version";
 
+pub const FROM_NOTIFICATION: &str = "--from-notification";
+
 fn main() -> ExitCode {
-    let argument = std::env::args().nth(1);
+    // The Store version is started like this by a click on a notification without a link.
+    let from_notification = std::env::args().nth(1).as_deref() == Some(FROM_NOTIFICATION);
+    let argument = std::env::args().nth(1).filter(|_| !from_notification);
     if argument.is_some() {
         platform::attach_console();
     }
     let result = match argument.as_deref() {
-        None => data_dir().and_then(app::run),
+        None => data_dir().and_then(|dir| app::run(dir, from_notification)),
         Some("--check") => check(),
         Some("--test-notification") => data_dir().and_then(|dir| {
             platform::register_app(&dir)?;
@@ -35,6 +40,10 @@ fn main() -> ExitCode {
             Ok(())
         }),
         Some("--uninstall") => uninstall(),
+        Some("--licenses") => {
+            println!("{}", include_str!("../THIRD-PARTY-LICENSES.txt"));
+            Ok(())
+        }
         Some("--version") => {
             println!("reset-bell {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -49,6 +58,9 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
+            if argument.is_none() {
+                platform::alert(&format!("Reset Bell cannot start.\n\n{error}"));
+            }
             ExitCode::FAILURE
         }
     }

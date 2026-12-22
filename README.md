@@ -21,13 +21,13 @@ notification says so first.
 
 It is meant to be quiet. Notifications are silent unless you turn on sound, one check never gives more
 than one, and a newer one replaces the last one about the same product. Replaying the trackers'
-history from September to December 2026 gave 49 notifications in 16 weeks, and never more than 2 in a
+history from September to December 2026 gave 48 notifications in 16 weeks, and never more than 2 in a
 day. In the menu you can mute products, see their latest resets, and turn on **Start at login**.
 
 <img src="assets/menu-windows.png" width="377" alt="The Reset Bell menu on Windows: the latest reset for each product, Check now, Notify me about, Start at login, Send a test notification and Quit.">
 
-The first run sends one notification with the latest resets and any saved reset you can still use.
-After that you only hear about new ones.
+On Windows and Mac, the first run sends one notification with the latest resets and any saved reset you
+can still use. The phone apps show these when you open them. After that you only hear about new ones.
 
 ## Install
 
@@ -77,19 +77,25 @@ Every 10 minutes the desktop app reads the public feeds of five independent trac
 - [si-reset.com](https://si-reset.com)
 - [claude-resets.com](https://claude-resets.com)
 
-Phones decide for themselves when an app may check in the background: Android about every 15 minutes,
-or less often while the phone lies unused, and iOS a few times a day. Opening the app always checks at
-once.
+Phones decide for themselves when an app may check in the background. iOS allows it a few times a day.
+Android allows it about every 15 minutes if you open the app often, but as rarely as once a day if you
+have not opened it for a week; a setting in the app helps with that. Opening the app always checks at once.
 
-The trackers do most of the work, so please visit them. Each notification names the tracker it came from.
+The trackers do most of the work, so please visit them. A notification names the tracker it
+came from, unless it sums up several resets.
 
 Trackers differ in speed and sometimes miss a reset, so one report is enough to notify you. Reports
 with the same link count as one reset. So do reports of the same kind for the same product within 19
 hours, because vendors often post again once a reset has reached everyone. A tracker's mistake can
-still reach you as a false alarm. If no tracker answers for two days, the app tells you.
+still reach you as a false alarm. If no tracker answers for two days, the Windows and Mac app tells you.
+The phone apps say so on their first page.
 
-Announcements open only on X and the vendors' own websites. A link to anywhere else is replaced with
-the tracker's home page, so a hacked tracker cannot send you to a fake sign-in page.
+The app opens only posts on X and pages on the vendors' own websites. It leaves out links to anywhere
+else, so that a hacked tracker cannot send you to a fake sign-in page. Still, anyone can post on X, so be
+careful if a post asks you to sign in somewhere.
+
+On networks that need a proxy, the desktop app uses the one set in the system's settings. It cannot use
+automatic proxy scripts.
 
 The app contacts nothing else, and sends no information beyond an ordinary web request. See the
 [privacy policy](PRIVACY.md).
@@ -100,6 +106,7 @@ The app contacts nothing else, and sends no information beyond an ordinary web r
 reset-bell --check               print the latest resets and the state of each tracker
 reset-bell --test-notification   show a sample notification
 reset-bell --uninstall           remove settings, start at login and the Windows registration
+reset-bell --licenses            print the licenses of the software that this app contains
 ```
 
 On a Mac, use the menu to send a test notification, and run the other options like this:
@@ -111,8 +118,8 @@ On a Mac, use the menu to send a test notification, and run the other options li
 To remove the app from a Mac, turn off **Start at login**, quit it, and delete it along with
 `~/Library/Containers/io.github.eric-rolph.reset-bell`.
 
-If no notification appears, check that Do Not Disturb (Windows) or Focus (Mac) is off and that Reset
-Bell is allowed in the system's notification settings.
+If no notification appears, check that Do Not Disturb (Windows) or Focus (Mac) is off. If Reset Bell is not
+allowed to notify you, its menu says "Notifications are off" and opens the right settings.
 
 ## Development
 
@@ -124,4 +131,5 @@ on two versions of Android, and Microsoft's store certification.
 
 [`packaging/STORES.md`](packaging/STORES.md) describes the store submissions.
 
-Not affiliated with Anthropic, OpenAI, Google or the trackers. [MIT license](LICENSE).
+Not affiliated with Anthropic, OpenAI, Google or the trackers. [MIT license](LICENSE), and the
+[licenses of the software it contains](THIRD-PARTY-LICENSES.txt).

@@ -1,5 +1,6 @@
 //! Downloads the trackers' feeds.
 
+use crate::platform;
 use reset_bell_core::feeds::{MAX_FEED_BYTES, SOURCES, Source, parse};
 use reset_bell_core::model::Event;
 use std::time::Duration;
@@ -9,9 +10,14 @@ pub type SourceResult = (&'static str, Result<Vec<Event>, String>);
 
 /// Fetches every source at once. One failing tracker does not affect the others.
 pub fn fetch_all() -> Vec<SourceResult> {
+    // Some networks let nothing out except through a proxy. As in other programs, a proxy in the
+    // environment comes first.
+    let proxy = ureq::Proxy::try_from_env()
+        .or_else(|| platform::proxy().and_then(|proxy| ureq::Proxy::new(&proxy).ok()));
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(20)))
         .https_only(true)
+        .proxy(proxy)
         .user_agent(concat!("reset-bell/", env!("CARGO_PKG_VERSION")))
         .tls_config(
             TlsConfig::builder()

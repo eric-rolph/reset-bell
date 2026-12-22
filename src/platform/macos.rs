@@ -1,9 +1,9 @@
 use block2::{DynBlock, RcBlock};
-use objc2::rc::Retained;
-use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::rc::{Retained, autoreleasepool};
+use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AnyThread, define_class, msg_send};
 use objc2_app_kit::NSWorkspace;
-use objc2_foundation::{NSBundle, NSDictionary, NSError, NSString, NSURL};
+use objc2_foundation::{NSBundle, NSDictionary, NSError, NSNumber, NSString, NSURL};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification,
@@ -14,8 +14,8 @@ use objc2_user_notifications::{
 use reset_bell_core::messages::Toast;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 type Result<T> = std::result::Result<T, String>;
@@ -102,8 +102,7 @@ pub fn register_app(_data_dir: &Path) -> Result<()> {
     *WAITING.lock().unwrap() = Some(Vec::new());
     let answered = RcBlock::new(|granted: Bool, error: *mut NSError| {
         eprintln!("notification permission: granted={}{}", granted.as_bool(), describe(error));
-        let held = WAITING.lock().unwrap().take();
-        held.into_iter().flatten().for_each(send);
+        send_held();
     });
     center.requestAuthorizationWithOptions_completionHandler(
         UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
@@ -113,6 +112,11 @@ pub fn register_app(_data_dir: &Path) -> Result<()> {
 }
 
 pub fn unregister_app() {}
+
+fn send_held() {
+    let held = WAITING.lock().unwrap().take();
+    held.into_iter().flatten().for_each(send);
+}
 
 fn describe(error: *mut NSError) -> String {
     // SAFETY: the system passes null or a valid error that outlives the callback.
@@ -146,6 +150,54 @@ pub fn finish() -> Result<()> {
         std::thread::sleep(Duration::from_millis(100));
     }
     Ok(())
+}
+
+/// Whether the user turned them off, or has not yet answered the permission question.
+pub fn notifications_off() -> bool {
+    if !bundled() {
+        return false;
+    }
+    let (answer, status) = mpsc::channel();
+    let with_settings = RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
+        // SAFETY: the system passes a valid object that outlives the callback.
+        let _ = answer.send(unsafe { settings.as_ref() }.authorizationStatus());
+    });
+    autoreleasepool(|_| {
+        UNUserNotificationCenter::currentNotificationCenter()
+            .getNotificationSettingsWithCompletionHandler(&with_settings);
+    });
+    let status = status.recv_timeout(Duration::from_secs(2));
+    if status == Ok(UNAuthorizationStatus::Authorized) {
+        // The user may have missed the question and allowed notifications in System Settings.
+        send_held();
+    }
+    matches!(status, Ok(UNAuthorizationStatus::Denied | UNAuthorizationStatus::NotDetermined))
+}
+
+pub fn open_notification_settings() {
+    open_url("x-apple.systempreferences:com.apple.Notifications-Settings.extension");
+}
+
+pub fn alert(_message: &str) {}
+
+#[link(name = "CFNetwork", kind = "framework")]
+unsafe extern "C" {
+    /// The result belongs to the caller.
+    fn CFNetworkCopySystemProxySettings() -> *mut NSDictionary<NSString, AnyObject>;
+}
+
+/// The proxy from System Settings > Network.
+pub fn proxy() -> Option<String> {
+    // SAFETY: a function without arguments. Its dictionary has strings as keys and can be used as an
+    // NSDictionary, like every CFDictionary.
+    let settings = unsafe { Retained::from_raw(CFNetworkCopySystemProxySettings()) }?;
+    let get = |key| settings.objectForKey(&NSString::from_str(key));
+    let number = |key| get(key)?.downcast::<NSNumber>().ok().map(|number| number.as_i64());
+    if number("HTTPSEnable")? == 0 {
+        return None;
+    }
+    let host = get("HTTPSProxy")?.downcast::<NSString>().ok()?;
+    Some(format!("{host}:{}", number("HTTPSPort")?))
 }
 
 fn body_of(toast: &Toast) -> String {
@@ -215,6 +267,9 @@ fn login_item() -> Result<Retained<SMAppService>> {
     // SAFETY: a plain factory method without preconditions.
     Ok(unsafe { SMAppService::mainAppService() })
 }
+
+/// macOS follows the app when it is moved.
+pub fn repair_start_at_login() {}
 
 pub fn starts_at_login() -> bool {
     // SAFETY: reads a property.

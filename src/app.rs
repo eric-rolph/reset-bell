@@ -9,7 +9,7 @@ use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tao::event::{Event, StartCause};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tray_icon::menu::{
@@ -25,17 +25,25 @@ const RETRIES: u32 = 5;
 const OUTAGE_AFTER: chrono::Duration = chrono::Duration::hours(48);
 /// Over an hour of trying. A computer that was off for days is not online the moment it starts.
 const OUTAGE_CHECKS: u32 = 12;
+/// How soon the menu notices that the user has allowed notifications.
+const NOTICE_EVERY: Duration = Duration::from_secs(10);
+const PRIVACY_POLICY: &str = "https://github.com/eric-rolph/reset-bell/blob/main/PRIVACY.md";
 
 enum Message {
     Menu(String),
     Checked(Vec<SourceResult>),
+    /// Whether the system shows no notifications from this app.
+    NotificationsOff(bool),
 }
 
-pub fn run(dir: PathBuf) -> Result<(), String> {
-    platform::register_app(&dir)?;
+pub fn run(dir: PathBuf, from_notification: bool) -> Result<(), String> {
+    if let Err(error) = platform::register_app(&dir) {
+        eprintln!("notifications may lack the app's name and icon: {error}");
+    }
     // Held until the app quits. The system releases it even after a crash.
     let _lock = match lock(&dir)? {
         Some(file) => file,
+        None if from_notification => return Ok(()),
         None => {
             let hint = "Look for the bell in the system tray or menu bar.".into();
             platform::show(problem("Reset Bell is already running", hint))?;
@@ -59,7 +67,9 @@ pub fn run(dir: PathBuf) -> Result<(), String> {
     let proxy = event_loop.create_proxy();
     std::thread::spawn(move || check_regularly(proxy, requests));
 
+    platform::repair_start_at_login();
     let mut state = store::load(&dir);
+    let mut status = Status { text: "Checking…".into(), notifications_off: false };
     // macOS requires the icon to be created once the event loop is running.
     let mut tray = None;
     event_loop.run(move |event, _, control_flow| {
@@ -67,15 +77,24 @@ pub fn run(dir: PathBuf) -> Result<(), String> {
         let _held = &_lock;
         match event {
             Event::NewEvents(StartCause::Init) => match Tray::new(&state) {
-                Ok(new) => tray = Some(new),
+                Ok(new) => {
+                    new.refresh(&state, &status);
+                    tray = Some(new);
+                }
                 Err(error) => {
                     eprintln!("cannot create the tray icon: {error}");
                     *control_flow = ControlFlow::ExitWithCode(1);
                 }
             },
             Event::UserEvent(Message::Checked(results)) => {
-                let status = record(&mut state, results);
+                status.text = record(&mut state, results);
                 save(&dir, &state);
+                if let Some(tray) = &tray {
+                    tray.refresh(&state, &status);
+                }
+            }
+            Event::UserEvent(Message::NotificationsOff(off)) => {
+                status.notifications_off = off;
                 if let Some(tray) = &tray {
                     tray.refresh(&state, &status);
                 }
@@ -88,7 +107,15 @@ pub fn run(dir: PathBuf) -> Result<(), String> {
                         tray.status.set_text("Checking…");
                         let _ = check_now.send(());
                     }
+                    // Nothing would appear, so show where to change that.
+                    "test" if platform::notifications_off() => {
+                        status.notifications_off = true;
+                        tray.refresh(&state, &status);
+                        platform::open_notification_settings();
+                    }
                     "test" => notify(messages::sample(), &state),
+                    "status" => platform::open_notification_settings(),
+                    "privacy" => platform::open_url(PRIVACY_POLICY),
                     "login" => {
                         let wanted = tray.login.is_checked();
                         if let Err(error) = platform::set_start_at_login(wanted) {
@@ -140,12 +167,21 @@ fn check_regularly(proxy: EventLoopProxy<Message>, requests: mpsc::Receiver<()>)
     loop {
         let results = fetch::fetch_all();
         failures = if results.iter().any(|(_, r)| r.is_ok()) { 0 } else { failures + 1 };
-        let wait = wait_after(failures);
+        let next = Instant::now() + wait_after(failures);
         if proxy.send_event(Message::Checked(results)).is_err() {
             return;
         }
-        if let Err(RecvTimeoutError::Disconnected) = requests.recv_timeout(wait) {
-            return;
+        loop {
+            let off = platform::notifications_off();
+            if proxy.send_event(Message::NotificationsOff(off)).is_err() {
+                return;
+            }
+            let left = next.saturating_duration_since(Instant::now());
+            match requests.recv_timeout(if off { left.min(NOTICE_EVERY) } else { left }) {
+                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Timeout) if Instant::now() < next => {}
+                _ => break,
+            }
         }
         // Several clicks on "Check now" need only one check.
         while requests.try_recv().is_ok() {}
@@ -175,8 +211,12 @@ fn record(state: &mut State, results: Vec<SourceResult>) -> String {
         state.failed_checks = state.failed_checks.saturating_add(1);
         if outage_is_news(state, now) {
             state.outage_reported = true;
-            let body = "It has had no answer for two days, so it may be missing resets.".into();
-            notify(problem("Reset Bell cannot reach its trackers", body), state);
+            let body = if state.last_success.is_some() {
+                "It has had no answer for two days, so it may be missing resets."
+            } else {
+                "It has had no answer since it started. A firewall or proxy may be in the way."
+            };
+            notify(problem("Reset Bell cannot reach its trackers", body.into()), state);
         }
         return "Offline or no tracker reachable".into();
     }
@@ -197,7 +237,7 @@ fn record(state: &mut State, results: Vec<SourceResult>) -> String {
 fn outage_is_news(state: &State, now: DateTime<Utc>) -> bool {
     !state.outage_reported
         && state.failed_checks >= OUTAGE_CHECKS
-        && state.last_success.is_some_and(|last| now - last > OUTAGE_AFTER)
+        && state.last_success.is_none_or(|last| now - last > OUTAGE_AFTER)
 }
 
 fn notify(mut toast: Toast, state: &State) {
@@ -212,6 +252,11 @@ fn save(dir: &Path, state: &State) {
     if let Err(error) = store::save(dir, state) {
         eprintln!("cannot save settings: {error}");
     }
+}
+
+struct Status {
+    text: String,
+    notifications_off: bool,
 }
 
 struct ProviderRow {
@@ -275,7 +320,7 @@ impl Tray {
         for (_, row) in &providers {
             menu.append(&row.latest)?;
         }
-        let items: [&dyn IsMenuItem; 10] = [
+        let items: [&dyn IsMenuItem; 11] = [
             &PredefinedMenuItem::separator(),
             &status,
             &MenuItem::with_id("check", "Check now", true, None),
@@ -284,6 +329,7 @@ impl Tray {
             &sound,
             &login,
             &MenuItem::with_id("test", "Send a test notification", true, None),
+            &MenuItem::with_id("privacy", "Privacy policy", true, None),
             &PredefinedMenuItem::separator(),
             &MenuItem::with_id("quit", "Quit Reset Bell", true, None),
         ];
@@ -295,13 +341,18 @@ impl Tray {
         #[cfg(not(target_os = "macos"))]
         let builder = builder.with_icon(tray_image()?);
         let icon = builder.build()?;
-        let tray = Tray { icon, status, login, sound, announced, providers };
-        tray.refresh(state, "Checking…");
-        Ok(tray)
+        Ok(Tray { icon, status, login, sound, announced, providers })
     }
 
-    fn refresh(&self, state: &State, status: &str) {
-        self.status.set_text(status);
+    fn refresh(&self, state: &State, status: &Status) {
+        // The usual text would suggest that all is well.
+        let off = status.notifications_off;
+        self.status.set_text(if off {
+            "Notifications are off: open settings"
+        } else {
+            &status.text
+        });
+        self.status.set_enabled(off);
         let mut tooltip = String::from("Reset Bell");
         for (provider, row) in &self.providers {
             let Some(event) = state.latest(*provider) else { continue };
@@ -340,7 +391,10 @@ mod tests {
     fn an_outage_is_reported_once_after_two_days() {
         let now: DateTime<Utc> = "2026-12-20T00:00:00Z".parse().unwrap();
         let mut state = State { failed_checks: OUTAGE_CHECKS, ..Default::default() };
-        assert!(!outage_is_news(&state, now), "never worked, so nothing was lost");
+        assert!(outage_is_news(&state, now), "never worked, and the user cannot know that");
+        state.failed_checks -= 1;
+        assert!(!outage_is_news(&state, now), "give a new installation some time");
+        state.failed_checks += 1;
         state.last_success = Some(now - chrono::Duration::hours(47));
         assert!(!outage_is_news(&state, now));
         state.last_success = Some(now - chrono::Duration::hours(49));

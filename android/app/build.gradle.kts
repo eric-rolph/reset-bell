@@ -11,9 +11,12 @@ android {
         applicationId = "io.github.ericrolph.resetbell"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // The processors that android/build-core.sh builds the core for. With code for any other in it,
+        // the app would install there and then crash.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
     // The signing key is never in this repository. Without these variables, only debug builds install.

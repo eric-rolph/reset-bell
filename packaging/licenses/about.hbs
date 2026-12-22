@@ -1,0 +1,19 @@
+Reset Bell contains software by others, under the licenses below. The list covers all versions of the app; each
+version contains only a part of it.
+
+Besides the Rust packages listed with each license, it contains the Rust standard library, copyright The Rust
+Project contributors, under the MIT License or the Apache License 2.0. The Android app also contains AndroidX and
+Jetpack Compose, copyright The Android Open Source Project, Kotlin and kotlinx.coroutines, copyright JetBrains
+s.r.o. and contributors, and Guava ListenableFuture and JSpecify, copyright their authors, all under the Apache
+License 2.0. The text of both licenses is included below.
+{{#each licenses}}
+
+================================================================================
+{{{name}}}, used by:
+{{#each used_by}}
+  {{crate.name}} {{crate.version}}{{#if crate.repository}} {{{crate.repository}}}{{/if}}
+{{/each}}
+================================================================================
+
+{{{text}}}
+{{/each}}

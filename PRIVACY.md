@@ -6,10 +6,12 @@ iPhone and Android versions.
 
 **What it does on the internet.** The app downloads the public feeds of the trackers listed in the
 [README](README.md#where-the-news-comes-from). As with any web request, each of these websites can
-see your IP address and the app's name and version. They are run by others under their own policies.
+see your IP address and the app's name and version. The app keeps no cookies. The websites are run by
+others under their own policies.
 When you open an announcement, your browser visits the website it is on.
 
-**What it stores.** Your settings and the history of resets stay on your device. Uninstalling the
+**What it stores.** Your settings and the history of resets stay on your device. If you make backups of
+your iPhone or computer, they contain them too; on Android they are left out. Uninstalling the
 app from the Microsoft Store or a phone deletes them. For the other versions, see the
 [command line options](README.md#command-line) and the note on uninstalling there.
 

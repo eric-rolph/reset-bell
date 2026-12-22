@@ -86,6 +86,43 @@ final class CheckerTests: XCTestCase {
         func add() { count += 1 }
     }
 
+    /// After a restart nothing can be read until the phone is unlocked for the first time.
+    func testALockedPhoneIsNotAFirstRun() async throws {
+        let now = Date(timeIntervalSince1970: 1_797_854_400)
+        let known = feed(1, "Mon, 14 Dec 2026 12:00:00 GMT"), new = feed(2, "Mon, 21 Dec 2026 11:00:00 GMT")
+        let before = Checker(file: file) { _ in known }
+        await before.check(now: now)
+        before.settings.sound = true
+
+        let permissions = { (mode: Int) in
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: self.file.path)
+        }
+        try permissions(0)
+        var unlocked = false
+        let checker = Checker(file: file, download: { _ in new }, unlocked: { unlocked })
+        let early = await checker.check(now: now)
+        XCTAssertNil(early)
+        XCTAssertTrue(checker.events.isEmpty, "nothing is recorded, so nothing gets lost")
+
+        try permissions(0o600)
+        unlocked = true
+        let message = await checker.check(now: now)
+        XCTAssertEqual(message?.title, "Claude Code: saved reset available")
+        XCTAssertTrue(checker.settings.sound)
+        XCTAssertTrue(Checker(file: file) { _ in nil }.settings.sound)
+    }
+
+    /// A file that stays unreadable on an unlocked phone must not stop the app for ever.
+    func testAnUnreadableFileOnAnUnlockedPhoneStartsOver() async throws {
+        try Data("{}".utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        let body = feed(1, "Mon, 14 Dec 2026 12:00:00 GMT")
+        let checker = Checker(file: file, download: { _ in body }, unlocked: { true })
+        await checker.check()
+        XCTAssertEqual(checker.events.count, 1)
+        XCTAssertEqual(Checker(file: file) { _ in nil }.events.count, 1, "saved again")
+    }
+
     func testDamagedFileStartsOver() throws {
         try Data("{ half".utf8).write(to: file)
         XCTAssertTrue(Checker(file: file) { _ in nil }.events.isEmpty)

@@ -4,6 +4,8 @@
 #   android/build-core.sh x86_64       only this one, as a debug build needs
 set -eu
 cd "$(dirname "$0")/.."
+mkdir -p android/app/src/main/assets
+cp THIRD-PARTY-LICENSES.txt android/app/src/main/assets/
 bin=$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin)
 # Newer phones load memory in 16 KB pages, and Google Play requires support for them.
 export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C strip=symbols"

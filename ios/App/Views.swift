@@ -164,6 +164,7 @@ struct SettingsView: View {
                 Section {
                     Link("Privacy policy", destination: URL(string: "https://github.com/eric-rolph/reset-bell/blob/main/PRIVACY.md")!)
                     Link("Source code and help", destination: URL(string: "https://github.com/eric-rolph/reset-bell")!)
+                    Link("Open-source licenses", destination: URL(string: "https://github.com/eric-rolph/reset-bell/blob/main/THIRD-PARTY-LICENSES.txt")!)
                 }
             }
             .toggleStyle(SwitchToggleStyle(tint: .green))
@@ -172,11 +173,12 @@ struct SettingsView: View {
     }
 }
 
-/// Asks for permission only when tapped, and disappears once notifications are on.
+/// Asks for permission only when tapped, and disappears once notifications can arrive.
 struct NotificationPrompt: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.openURL) private var openURL
     @State private var status: UNAuthorizationStatus?
+    @State private var refreshIsOff = false
 
     var body: some View {
         Group {
@@ -196,6 +198,14 @@ struct NotificationPrompt: View {
                         if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
                     }
                 }
+            case .authorized where refreshIsOff:
+                Section {
+                    Button("Turn on Background App Refresh", systemImage: "arrow.clockwise") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    }
+                } footer: {
+                    Text("It is off, so Reset Bell can only notify you while it is open.").foregroundStyle(Color.quiet)
+                }
             default: EmptyView()
             }
         }
@@ -204,6 +214,7 @@ struct NotificationPrompt: View {
     }
 
     private func refresh() async {
+        refreshIsOff = Checker.refreshIsOff
         status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
     }
 }

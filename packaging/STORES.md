@@ -25,7 +25,8 @@ name, icon, subtitle or keywords. Keep it that way.
 | --- | --- |
 | Name | Reset Bell |
 | Subtitle (Apple, 30 characters) | Know when limits are reset |
-| Category | Developer Tools |
+| Short description (Google, 80 characters) | Know when AI coding tools reset their usage limits |
+| Category | Developer Tools (Google Play: Tools) |
 | Price | Free |
 | Keywords (Apple) | usage,limit,reset,quota,alert,notification,developer,coding,assistant,menu bar,tracker |
 | Pictures | [`packaging/pictures`](pictures), one set per store |
@@ -51,7 +52,9 @@ name, icon, subtitle or keywords. Keep it that way.
 
 On Windows and Mac, replace "See the history of past resets" with "See the latest reset of each
 product in the menu". For iPhone, add: "iOS decides when apps may check in the background, so a
-notification can arrive hours after a reset. Opening the app checks at once."
+notification can arrive hours after a reset. Opening the app checks at once." For Android, add: "Android
+decides how often apps may check in the background. If you rarely open the app, a notification can arrive
+up to a day after a reset. A setting in the app helps with that."
 
 **Notes for the reviewer**
 
@@ -82,8 +85,8 @@ announcement in the browser. It concerns Windows in S mode and does not block a 
 ## Apple: Mac and iPhone
 
 1. Join the Apple Developer Program at <https://developer.apple.com/programs/> (paid, yearly).
-2. Register the bundle IDs `io.github.eric-rolph.reset-bell` (macOS) and
-   `io.github.eric-rolph.reset-bell.ios` (iOS), and create both apps in App Store Connect.
+2. Register the bundle ID `io.github.eric-rolph.reset-bell`. In App Store Connect, create one app with it
+   and add both platforms, macOS and iOS. Two apps cannot have the same name.
 3. Mac: run `packaging/macos-store.sh` on a Mac and upload the result with Transporter.
 4. iPhone: run `ios/build.sh`, open `ios/ResetBell.xcodeproj` in Xcode, choose your team, then
    Product > Archive > Distribute App.
@@ -97,9 +100,9 @@ announcement in the browser. It concerns Windows in S mode and does not block a 
 2. Make an upload key, keep it and its password somewhere safe outside this repository, and build:
 
    ```sh
-   keytool -genkeypair -keystore reset-bell.jks -alias reset-bell -keyalg RSA -keysize 4096 -validity 10000
+   keytool -genkeypair -keystore ~/reset-bell.jks -alias reset-bell -keyalg RSA -keysize 4096 -validity 10000
    android/build-core.sh
-   cd android && KEYSTORE=/path/to/reset-bell.jks KEYSTORE_PASSWORD=... gradle bundleRelease
+   cd android && KEYSTORE=~/reset-bell.jks KEYSTORE_PASSWORD=... gradle bundleRelease
    ```
 3. Upload `android/app/build/outputs/bundle/release/app-release.aab`.
 4. Data safety: no data collected or shared. Ads: none. Target age: 18 and over.

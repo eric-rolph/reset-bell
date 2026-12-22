@@ -16,6 +16,9 @@ plutil -insert 'com\.apple\.developer\.team-identifier' -string "$TEAM_ID" dist/
 xattr -cr "$app"
 codesign --force --sign "Apple Distribution" --entitlements dist/store.entitlements "$app"
 codesign --verify --strict "$app"
-productbuild --component "$app" /Applications --sign "3rd Party Mac Developer Installer" \
+# The full name of this certificate contains the developer's name.
+installer=$(security find-identity -v | grep -oE '"(3rd Party Mac Developer Installer|Mac Installer Distribution): [^"]*"' | head -n 1 | tr -d '"')
+: "${installer:?no Mac Installer Distribution certificate in the keychain}"
+productbuild --component "$app" /Applications --sign "$installer" \
   dist/reset-bell-macos-store.pkg
 echo "Upload dist/reset-bell-macos-store.pkg with Transporter."

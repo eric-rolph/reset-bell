@@ -39,6 +39,29 @@ final class JourneyTests: XCTestCase {
         shot("banner")
     }
 
+    /// The first test has allowed notifications by now, or this one does.
+    func testSaysWhenBackgroundRefreshIsOff() {
+        let app = XCUIApplication()
+        app.launchEnvironment["UI_TEST_FEEDS"] = "1"
+        app.launch()
+        let turnOn = app.buttons["Turn on notifications"], refresh = app.buttons["Turn on Background App Refresh"]
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"]
+        for _ in 1...3 where turnOn.waitForExistence(timeout: 5) {
+            turnOn.tap()
+            if allow.waitForExistence(timeout: 30) { allow.tap() }
+        }
+        XCTAssertFalse(refresh.exists, "it is on")
+        app.terminate()
+        app.launchEnvironment["UI_TEST_REFRESH_OFF"] = "1"
+        app.launch()
+        XCTAssertTrue(refresh.waitForExistence(timeout: 20))
+        shot("refresh-off")
+        refresh.tap()
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 20))
+        shot("refresh-settings")
+    }
+
     /// The real trackers, for the store pictures.
     func testLiveScreens() {
         let app = XCUIApplication()

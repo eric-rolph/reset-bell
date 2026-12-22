@@ -3,10 +3,15 @@ use std::path::{Path, PathBuf};
 use windows::{
     ApplicationModel::{Package, StartupTask, StartupTaskState},
     Data::Xml::Dom::XmlDocument,
-    UI::Notifications::{NotificationSetting, ToastNotification, ToastNotificationManager},
+    UI::Notifications::{
+        NotificationSetting, ToastNotification, ToastNotificationManager, ToastNotifier,
+    },
     Win32::{
         System::Console::{ATTACH_PARENT_PROCESS, AttachConsole},
-        UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+        UI::{
+            Shell::ShellExecuteW,
+            WindowsAndMessaging::{MB_ICONERROR, MessageBoxW, SW_SHOWNORMAL},
+        },
     },
     core::{HSTRING, w},
 };
@@ -17,8 +22,13 @@ const APP_ID: &str = "ResetBell.App";
 const APP_KEY: &str = r"Software\Classes\AppUserModelId\ResetBell.App";
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "Reset Bell";
+/// Where Windows notes which startup apps the user has turned off. Windows owns it, so it is only read.
+const STARTUP_SWITCHES: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+const PROXY_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
 /// Named in the Store package's manifest.
 const STARTUP_TASK: &str = "ResetBell";
+const STARTUP_HINT: &str = "Turn on Reset Bell in Settings > Apps > Startup.";
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -46,11 +56,21 @@ pub fn register_app(data_dir: &Path) -> Result<()> {
     if packaged() {
         return Ok(());
     }
-    let icon = data_dir.join("icon.png");
-    std::fs::write(&icon, include_bytes!("../../assets/icon-256.png")).map_err(text)?;
+    let icon = write_icon(data_dir);
     let key = CURRENT_USER.create(APP_KEY).map_err(text)?;
     key.set_string("DisplayName", "Reset Bell").map_err(text)?;
     key.set_string("IconUri", icon.to_string_lossy().as_ref()).map_err(text)
+}
+
+fn write_icon(data_dir: &Path) -> PathBuf {
+    let icon = data_dir.join("icon.png");
+    let image = include_bytes!("../../assets/icon-256.png");
+    if std::fs::read(&icon).ok().as_deref() != Some(image)
+        && let Err(error) = std::fs::write(&icon, image)
+    {
+        eprintln!("cannot write {}: {error}", icon.display());
+    }
+    icon
 }
 
 pub fn unregister_app() {
@@ -62,23 +82,58 @@ pub fn show(toast: Toast) -> Result<()> {
     document.LoadXml(&HSTRING::from(toast_xml(&toast))).map_err(text)?;
     let notification = ToastNotification::CreateToastNotification(&document).map_err(text)?;
     notification.SetTag(&HSTRING::from(toast.tag)).map_err(text)?;
-    let notifier = if packaged() {
+    if notifications_off() {
+        return Err("notifications are turned off in Windows Settings".into());
+    }
+    notifier()?.Show(&notification).map_err(text)
+}
+
+fn notifier() -> Result<ToastNotifier> {
+    if packaged() {
         ToastNotificationManager::CreateToastNotifier()
     } else {
         ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))
     }
-    .map_err(text)?;
-    match notifier.Setting() {
-        Ok(NotificationSetting::DisabledForApplication) => {
-            return Err("notifications from Reset Bell are turned off in Windows Settings".into());
-        }
-        Ok(NotificationSetting::DisabledForUser) => {
-            return Err("notifications are turned off in Windows Settings".into());
-        }
-        // Windows does not know the setting before an app's first notification.
-        _ => {}
+    .map_err(text)
+}
+
+/// Whether the user turned them off, for this app or for all. Windows does not know the setting before
+/// an app's first notification.
+pub fn notifications_off() -> bool {
+    matches!(
+        notifier().map(|notifier| notifier.Setting()),
+        Ok(Ok(NotificationSetting::DisabledForApplication | NotificationSetting::DisabledForUser))
+    )
+}
+
+pub fn open_notification_settings() {
+    open_url("ms-settings:notifications");
+}
+
+/// For an error that keeps the app from starting. Without a console, nothing else would show it.
+pub fn alert(message: &str) {
+    let message = HSTRING::from(message);
+    // SAFETY: both strings are null terminated and outlive the call.
+    unsafe { MessageBoxW(None, &message, w!("Reset Bell"), MB_ICONERROR) };
+}
+
+/// The proxy from Windows Settings.
+pub fn proxy() -> Option<String> {
+    let settings = CURRENT_USER.open(PROXY_KEY).ok()?;
+    if settings.get_u32("ProxyEnable").ok()? == 0 {
+        return None;
     }
-    notifier.Show(&notification).map_err(text)
+    https_proxy(&settings.get_string("ProxyServer").ok()?)
+}
+
+/// Windows has either one address for everything or a list like `http=a:80;https=b:80`.
+fn https_proxy(setting: &str) -> Option<String> {
+    let address = if setting.contains('=') {
+        setting.split(';').find_map(|part| part.trim().strip_prefix("https="))?
+    } else {
+        setting.trim()
+    };
+    (!address.is_empty()).then(|| address.to_owned())
 }
 
 /// Gives Windows a moment to take over the notification before the process exits.
@@ -100,7 +155,8 @@ fn toast_xml(toast: &Toast) -> String {
                 ),
             )
         }
-        None => Default::default(),
+        // The Store version is started again by a click. This argument tells it why.
+        None => (format!(r#" launch="{}""#, crate::FROM_NOTIFICATION), String::new()),
     };
     let audio = if toast.silent { r#"<audio silent="true"/>"# } else { "" };
     format!(
@@ -156,22 +212,53 @@ pub fn starts_at_login() -> bool {
         let state = startup_task(None);
         return matches!(state, Ok(StartupTaskState::Enabled | StartupTaskState::EnabledByPolicy));
     }
-    let current = CURRENT_USER.open(RUN_KEY).and_then(|key| key.get_string(RUN_VALUE));
-    matches!((current, run_command()), (Ok(current), Ok(ours)) if current == ours)
+    matches!((startup_entry(), run_command()), (Some(entry), Ok(ours)) if entry == ours)
+        && !turned_off_in_windows()
+}
+
+fn startup_entry() -> Option<String> {
+    CURRENT_USER.open(RUN_KEY).and_then(|key| key.get_string(RUN_VALUE)).ok()
+}
+
+/// In Task Manager or in Settings > Apps > Startup. An odd first byte means off.
+fn turned_off_in_windows() -> bool {
+    CURRENT_USER
+        .open(STARTUP_SWITCHES)
+        .and_then(|key| key.get_value(RUN_VALUE))
+        .is_ok_and(|value| value.first().is_some_and(|first| first % 2 == 1))
+}
+
+/// Keeps "Start at login" working when the program was moved, or replaced by a newer one elsewhere.
+/// As long as the old file exists, it may be the one that the user wants to start.
+pub fn repair_start_at_login() {
+    let gone = |entry: String| !Path::new(entry.trim_matches('"')).exists();
+    if !packaged()
+        && startup_entry().is_some_and(gone)
+        && let Err(error) = write_startup_entry()
+    {
+        eprintln!("cannot repair start at login: {error}");
+    }
+}
+
+fn write_startup_entry() -> Result<()> {
+    let key = CURRENT_USER.create(RUN_KEY).map_err(text)?;
+    key.set_string(RUN_VALUE, run_command()?).map_err(text)
 }
 
 pub fn set_start_at_login(enabled: bool) -> Result<()> {
     if packaged() {
         return match (enabled, startup_task(Some(enabled))?) {
             (true, StartupTaskState::Enabled | StartupTaskState::EnabledByPolicy) => Ok(()),
-            (true, _) => Err("Turn on Reset Bell in Settings > Apps > Startup.".into()),
+            (true, _) => Err(STARTUP_HINT.into()),
             (false, _) => Ok(()),
         };
     }
-    let key = CURRENT_USER.create(RUN_KEY).map_err(text)?;
     if enabled {
-        key.set_string(RUN_VALUE, run_command()?).map_err(text)
-    } else if key.get_string(RUN_VALUE).is_ok() {
+        write_startup_entry()?;
+        return if turned_off_in_windows() { Err(STARTUP_HINT.into()) } else { Ok(()) };
+    }
+    let key = CURRENT_USER.create(RUN_KEY).map_err(text)?;
+    if key.get_string(RUN_VALUE).is_ok() {
         key.remove_value(RUN_VALUE).map_err(text)
     } else {
         Ok(())
@@ -216,6 +303,24 @@ mod tests {
             silent: false,
         };
         let xml = toast_xml(&toast);
-        assert!(!xml.contains("action") && !xml.contains("launch") && !xml.contains("silent"));
+        assert!(!xml.contains("action") && !xml.contains("silent"));
+        assert!(xml.starts_with(r#"<toast launch="--from-notification">"#), "{xml}");
+    }
+
+    #[test]
+    fn reads_both_forms_of_the_proxy_setting() {
+        assert_eq!(https_proxy("10.0.0.1:8080").as_deref(), Some("10.0.0.1:8080"));
+        assert_eq!(https_proxy("http=a:80; https=b:81;ftp=c:82").as_deref(), Some("b:81"));
+        assert_eq!(https_proxy("socks=a:1080"), None);
+        assert_eq!(https_proxy(""), None);
+    }
+
+    /// Changes nothing in the registry, only in a folder of its own.
+    #[test]
+    fn an_icon_in_use_is_no_reason_to_stop() {
+        let dir = std::env::temp_dir().join(format!("reset-bell-icon-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("icon.png")).unwrap(); // cannot be written as a file
+        assert!(write_icon(&dir).ends_with("icon.png"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -1,8 +1,10 @@
 package io.github.ericrolph.resetbell
 
+import android.app.LocaleManager
 import android.app.NotificationManager
 import android.content.Intent
 import android.os.Build
+import android.os.LocaleList
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -17,11 +19,13 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.FixMethodOrder
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestWatcher
 import org.junit.runner.Description
 import org.junit.runner.RunWith
+import org.junit.runners.MethodSorters
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -29,8 +33,9 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.regex.Pattern
 
-/** Uses the app like a person would. */
+/** Uses the app like a person would. The first test answers the permission question for the others. */
 @RunWith(AndroidJUnit4::class)
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class JourneyTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val device = UiDevice.getInstance(instrumentation)
@@ -106,6 +111,51 @@ class JourneyTest {
         file.delete()
     }
 
+    /** The button has to lead somewhere even though the permission itself is granted. */
+    @Test fun switchedOffInTheSystemSettings() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            device.executeShellCommand("pm grant ${context.packageName} android.permission.POST_NOTIFICATIONS")
+        }
+        fun switch(on: Boolean) {
+            tab("Settings")
+            text("Sound and appearance").click()
+            device.wait(Until.findObject(By.checkable(true).checked(!on)), 10_000).click()
+            assertTrue(device.wait(Until.hasObject(By.checkable(true).checked(on)), 5000))
+            shot("channel-${if (on) "on" else "off"}")
+            open()
+        }
+        open()
+        text("of 5 trackers")
+        assertTrue(Notifier.enabled(context))
+        switch(false)
+        assertFalse(Notifier.enabled(context))
+        text("Allow notifications in Settings").click()
+        assertTrue(device.wait(Until.hasObject(By.pkg("com.android.settings")), 10_000))
+        shot("allow-in-settings")
+        open()
+        switch(true)
+        assertTrue(Notifier.enabled(context))
+        text("of 5 trackers")
+        assertFalse(device.hasObject(By.text("Allow notifications in Settings")))
+    }
+
+    @Test fun sentencesStayEnglishOnAGermanPhone() {
+        if (Build.VERSION.SDK_INT < 33) return
+        val file = File(context.cacheDir, "german.json").apply { delete() }
+        app.checker = Checker(file, { url -> feed(1, 5 * 86_400_000).takeIf { url == Core.feeds.first() } }) {}
+        val languages = context.getSystemService(LocaleManager::class.java)
+        languages.applicationLocales = LocaleList(Locale.GERMAN)
+        try {
+            open()
+            text("5 days ago")
+            text("Checked just now with 1 of 5 trackers")
+            assertEquals("de", Locale.getDefault().language)
+        } finally {
+            languages.applicationLocales = LocaleList.getEmptyLocaleList()
+            file.delete()
+        }
+    }
+
     @Test fun backgroundChecksAreScheduled() {
         val work = WorkManager.getInstance(context).getWorkInfosForUniqueWork(CheckWorker.NAME).get().single()
         assertTrue(work.state == WorkInfo.State.ENQUEUED || work.state == WorkInfo.State.RUNNING)
@@ -125,6 +175,13 @@ class JourneyTest {
         tab("Settings")
         text("Notify me about")
         shot("3-settings")
+        if (Build.VERSION.SDK_INT >= 31) {
+            text("Keep checking").click()
+            assertTrue(device.wait(Until.hasObject(By.pkg("com.android.settings")), 10_000))
+            shot("app-info")
+            open()
+            tab("Settings")
+        }
         for (wanted in listOf(false, true)) {
             text("Resets announced in advance").click()
             for (i in 1..50) if (app.checker.state.value.settings.announced != wanted) Thread.sleep(100)

@@ -4,9 +4,11 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.text.format.DateFormat
 import android.text.format.DateUtils
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -69,6 +71,9 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import android.provider.Settings as AndroidSettings
 
 class MainActivity : ComponentActivity() {
@@ -181,13 +186,28 @@ private fun Latest(state: Checker.State, modifier: Modifier, check: suspend () -
     }
 }
 
-private fun ago(time: Long, now: Long): String =
-    if (now - time < DateUtils.MINUTE_IN_MILLIS) "just now"
-    else DateUtils.getRelativeTimeSpanString(time, now, DateUtils.MINUTE_IN_MILLIS).toString()
+// Android's own functions use the phone's language, which does not fit into English sentences.
+private fun ago(time: Long, now: Long): String {
+    val (count, unit) = when (val past = now - time) {
+        in Long.MIN_VALUE..<DateUtils.MINUTE_IN_MILLIS -> return "just now"
+        in 0..<DateUtils.HOUR_IN_MILLIS -> past / DateUtils.MINUTE_IN_MILLIS to "minute"
+        in 0..<DateUtils.DAY_IN_MILLIS -> past / DateUtils.HOUR_IN_MILLIS to "hour"
+        in 0..<DateUtils.WEEK_IN_MILLIS -> past / DateUtils.DAY_IN_MILLIS to "day"
+        else -> return date(time, "MMMM d")
+    }
+    return "$count $unit${if (count == 1L) "" else "s"} ago"
+}
 
-private fun Context.dateTime(time: Long): String = DateUtils.formatDateTime(
-    this, time, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH,
-)
+private fun Context.dateTime(time: Long): String =
+    date(time, "MMM d") + format(time, if (DateFormat.is24HourFormat(this)) ", HH:mm" else ", h:mm a")
+
+/** With the year if it is another one. */
+private fun date(time: Long, pattern: String): String {
+    val sameYear = format(time, "yyyy") == format(System.currentTimeMillis(), "yyyy")
+    return format(time, if (sameYear) pattern else "$pattern, yyyy")
+}
+
+private fun format(time: Long, pattern: String): String = SimpleDateFormat(pattern, Locale.ENGLISH).format(Date(time))
 
 @Composable
 private fun Panel(content: @Composable ColumnScope.() -> Unit) {
@@ -302,7 +322,7 @@ private fun SettingsPage(settings: Settings, change: (Settings) -> Unit, modifie
                 Toggle("Antigravity", settings.antigravity) { change(settings.copy(antigravity = it)) }
                 Toggle("Resets announced in advance", settings.announced) { change(settings.copy(announced = it)) }
             }
-            Note("Android checks about every 15 minutes, and less often while the phone lies unused. A notification can therefore arrive late. Opening the app checks at once.")
+            Note("Android checks about every 15 minutes if you open the app often, and as rarely as once a day if you have not opened it for a week. A notification can therefore arrive late. Opening the app checks at once.")
         }
         item {
             Section("Notifications") {
@@ -312,6 +332,17 @@ private fun SettingsPage(settings: Settings, change: (Settings) -> Unit, modifie
                             .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, context.packageName)
                             .putExtra(AndroidSettings.EXTRA_CHANNEL_ID, Notifier.CHANNEL),
                     )
+                }
+                // Before Android 12 there is no single page for this.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    LinkRow(
+                        "Keep checking when I rarely open the app",
+                        "On the next page, set battery use to Unrestricted and turn off managing or pausing the app if unused",
+                    ) {
+                        context.launch(
+                            Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
+                        )
+                    }
                 }
             }
         }
@@ -325,6 +356,7 @@ private fun SettingsPage(settings: Settings, change: (Settings) -> Unit, modifie
             Section("About") {
                 LinkRow("Privacy policy", null, "https://github.com/eric-rolph/reset-bell/blob/main/PRIVACY.md")
                 LinkRow("Source code and help", null, "https://github.com/eric-rolph/reset-bell")
+                LinkRow("Open-source licenses", null, "https://github.com/eric-rolph/reset-bell/blob/main/THIRD-PARTY-LICENSES.txt")
             }
         }
     }
@@ -368,7 +400,9 @@ private fun NotificationPrompt() {
         onPauseOrDispose {}
     }
     if (enabled) return
-    val canAsk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !refused
+    // If the app has the permission, the user has switched off the notifications in some other way.
+    val canAsk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !refused &&
+        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
     Button(
         onClick = {
             if (canAsk) {

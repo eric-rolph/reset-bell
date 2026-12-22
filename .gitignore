@@ -6,8 +6,9 @@
 /android/build
 /android/app/build
 /android/app/src/main/jniLibs
+/android/app/src/main/assets
 /android/apks
-/android/*.jks
+*.jks
 /android/shots
 /android/local.properties
 /android/*.log

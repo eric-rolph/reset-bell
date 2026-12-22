@@ -1,6 +1,7 @@
 import BackgroundTasks
 import Foundation
 import Observation
+import UIKit
 import UserNotifications
 
 /// Downloads the feeds, keeps the history and shows notifications.
@@ -25,25 +26,40 @@ final class Checker {
     }
 
     private var state: String?
-    private var loading = true
+    private var loading = false
+    /// The file exists but cannot be read, because the phone was restarted and not unlocked since.
+    private var locked = false
     private let file: URL
     private let download: (URL) async -> String?
+    private let unlocked: () -> Bool
+    private var background = UIBackgroundTaskIdentifier.invalid
 
     init(
         file: URL = .applicationSupportDirectory.appending(path: "history.json"),
-        download: ((URL) async -> String?)? = nil
+        download: ((URL) async -> String?)? = nil,
+        unlocked: @escaping () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
     ) {
         self.file = file
+        self.unlocked = unlocked
         self.download = download ?? Self.download
-        if let data = try? Data(contentsOf: file),
-           let saved = try? JSONDecoder().decode(Saved.self, from: data) {
-            state = saved.state
-            events = saved.events
-            lastCheck = saved.lastCheck
-            working = saved.working
-            settings = saved.settings
+        load()
+    }
+
+    private func load() {
+        loading = true
+        defer { loading = false }
+        guard let data = try? Data(contentsOf: file) else {
+            locked = FileManager.default.fileExists(atPath: file.path) && !unlocked()
+            return
         }
-        loading = false
+        locked = false
+        // Damaged data only costs the history, which the next check restores.
+        guard let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return }
+        state = saved.state
+        events = saved.events
+        lastCheck = saved.lastCheck
+        working = saved.working
+        settings = saved.settings
     }
 
     /// For coming back to the app, which also happens after every glance at Control Center.
@@ -56,8 +72,15 @@ final class Checker {
     @discardableResult
     func check(now: Date = .now) async -> Core.Message? {
         guard !checking else { return nil }
+        // Without its history, every reset would look like the first run.
+        if locked { load() }
+        guard !locked else { return nil }
         checking = true
-        defer { checking = false }
+        stayAwake()
+        defer {
+            checking = false
+            allowSleep()
+        }
 
         let sources = Core.sources
         var feeds = [String?](repeating: nil, count: sources.count)
@@ -83,8 +106,19 @@ final class Checker {
         return output.notification
     }
 
+    /// iOS freezes the app a few seconds after the user leaves it, which can be in the middle of a check.
+    private func stayAwake() {
+        background = UIApplication.shared.beginBackgroundTask { [weak self] in self?.allowSleep() }
+    }
+
+    private func allowSleep() {
+        guard background != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(background)
+        background = .invalid
+    }
+
     private func save() {
-        guard !loading else { return }
+        guard !loading, !locked else { return }
         let saved = Saved(
             state: state, events: events, lastCheck: lastCheck, working: working, settings: settings)
         try? FileManager.default.createDirectory(
@@ -111,15 +145,31 @@ final class Checker {
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 8
         configuration.timeoutIntervalForResource = 10
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
         return URLSession(configuration: configuration)
     }()
+
+    /// The same limit as in the core. A broken tracker may send without end.
+    nonisolated private static let maxBytes = 256 * 1024
 
     nonisolated private static func download(_ url: URL) async -> String? {
         var request = URLRequest(url: url, cachePolicy: .reloadRevalidatingCacheData, timeoutInterval: 8)
         request.setValue("reset-bell-ios/1.0", forHTTPHeaderField: "User-Agent")
-        guard let (data, response) = try? await session.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200, data.count < 2 * 1024 * 1024
-        else { return nil }
+        // Otherwise iOS adds the languages of the phone, which are nobody's business.
+        request.setValue("en", forHTTPHeaderField: "Accept-Language")
+        guard let (bytes, response) = try? await session.bytes(for: request) else { return nil }
+        defer { bytes.task.cancel() }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        var data = Data()
+        do {
+            for try await byte in bytes {
+                data.append(byte)
+                if data.count > maxBytes { return nil }
+            }
+        } catch {
+            return nil
+        }
         return String(decoding: data, as: UTF8.self)
     }
 

@@ -58,6 +58,15 @@ extension Checker {
         return shared
     }
 
+    /// Whether the user turned off what background checks need. In Low Power Mode iOS turns it off for
+    /// a while by itself, which is not worth mentioning.
+    @MainActor static var refreshIsOff: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["UI_TEST_REFRESH_OFF"] != nil { return true }
+        #endif
+        return UIApplication.shared.backgroundRefreshStatus == .denied && !ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
     #if DEBUG
     /// Two made-up resets: one on record, and a new one that the second check finds.
     @MainActor static let forUITests: Checker = {

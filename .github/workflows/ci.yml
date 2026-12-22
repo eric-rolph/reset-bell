@@ -9,6 +9,8 @@ on:
 permissions:
   contents: read
 
+# Actions that are not GitHub's own are named by their commit, which nobody can change afterwards.
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -19,11 +21,22 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo build --release --locked
+      - name: Needs nothing that a new Windows lacks
+        shell: pwsh
+        run: |
+          $dumpbin = Get-ChildItem "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          $needed = & $dumpbin /dependents target\release\reset-bell.exe | Select-String '\.dll$' | ForEach-Object { $_.Line.Trim() }
+          "needs: $needed"
+          if (-not $needed -or $needed -match 'vcruntime|msvcp|api-ms-win-crt') { throw 'the C runtime is not built in' }
+      - run: packaging/licenses/check.sh
+        shell: bash
+      - name: Read the trackers through the proxy from Windows Settings
+        run: python tests/proxy.py target/release/reset-bell.exe
       - name: Run the app for a moment
         shell: pwsh
         env:
@@ -73,11 +86,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - run: packaging/macos.sh
       - run: '"dist/Reset Bell.app/Contents/MacOS/reset-bell" --check'
+      - name: Read the trackers through the proxy from System Settings
+        run: python3 tests/proxy.py "dist/Reset Bell.app/Contents/MacOS/reset-bell"
       - run: sudo systemsetup -settimezone America/Denver
       - run: tests/mac/run.sh
       - uses: actions/upload-artifact@v7
@@ -97,7 +112,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: brew install xcodegen
       - run: ios/build.sh aarch64-apple-ios-sim
       - run: sudo systemsetup -settimezone America/Denver
@@ -115,7 +130,7 @@ jobs:
         run: |
           phone=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("iPhone.*Pro Max"))] | last | .udid')
           xcrun simctl bootstatus "$phone" -b
-          app=io.github.eric-rolph.reset-bell.ios
+          app=io.github.eric-rolph.reset-bell
           picture() { xcrun simctl launch --terminate-running-process "$phone" $app; sleep 8; xcrun simctl io "$phone" screenshot "shots/$1.png"; }
           xcrun simctl ui "$phone" appearance dark
           picture dark
@@ -133,26 +148,27 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: brew install xcodegen
       - run: ios/build.sh aarch64-apple-ios
       - name: Build for real phones
         run: |
           set -o pipefail
           xcodebuild build -project ios/ResetBell.xcodeproj -scheme ResetBell -configuration Release \
-            -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO | grep -E "error:|\*\*"
+            -destination "generic/platform=iOS" -derivedDataPath build CODE_SIGNING_ALLOWED=NO | grep -E "error:|\*\*"
+      - run: ios/check-app.sh build/Build/Products/Release-iphoneos/ResetBell.app
 
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v5
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
       - run: android/build-core.sh
       - name: Build
         working-directory: android
@@ -176,6 +192,10 @@ jobs:
           keytool -genkeypair -keystore test.jks -storepass throwaway -alias test -keyalg RSA -validity 9999 -dname CN=Test
           tools=$(ls -d "$ANDROID_HOME"/build-tools/3*.0 | sort -V | tail -1)
           "$tools/zipalign" -c -P 16 4 $out/apk/release/app-release*.apk
+          unzip -Z1 $out/apk/release/app-release*.apk | grep -E "^lib/|LICENSES"
+          for abi in $(unzip -Z1 $out/apk/release/app-release*.apk | sed -n 's|^lib/\([^/]*\)/.*|\1|p' | sort -u); do
+            unzip -Z1 $out/apk/release/app-release*.apk | grep -q "^lib/$abi/libreset_bell_bridge.so" || { echo "no core for $abi"; exit 1; }
+          done
           if [ -f $out/apk/release/app-release.apk ]; then
             cp $out/apk/release/app-release.apk apks/release.apk
             cp apks/release.apk reset-bell-android.apk
@@ -206,7 +226,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v5
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
       - working-directory: android
         run: gradle --no-daemon -q lintDebug || { cat app/build/lint.txt; exit 1; }
 
@@ -230,7 +250,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - uses: reactivecircus/android-emulator-runner@v2
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ matrix.api }}
           arch: x86_64

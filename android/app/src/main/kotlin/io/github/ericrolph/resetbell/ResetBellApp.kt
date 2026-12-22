@@ -78,7 +78,7 @@ object Notifier {
     private fun manager(context: Context) = context.getSystemService(NotificationManager::class.java)
 }
 
-/** Android runs it about every 15 minutes, and less often while the phone lies unused. */
+/** Android runs it about every 15 minutes, and down to once a day if the user has not opened the app for a week. */
 class CheckWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
         // Without permission to notify, a check would only cost battery. Opening the app checks anyway.
