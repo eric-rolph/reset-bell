@@ -39,10 +39,14 @@ cat > "$app/Contents/Info.plist" <<EOF
   <key>CFBundleVersion</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>ITSAppUsesNonExemptEncryption</key><false/>
+  <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Eric Rolph</string>
 </dict></plist>
 EOF
 
-# An ad-hoc signature: enough to run, but not verified by Apple.
-codesign --force --sign - "$app"
+# An ad-hoc signature: enough to run, but not verified by Apple. Every build runs in the sandbox that
+# the App Store requires, so that there is only one version to test.
+codesign --force --sign - --options runtime --entitlements packaging/macos.entitlements "$app"
 codesign --verify --strict "$app"
 ditto -c -k --keepParent "$app" dist/reset-bell-macos.zip

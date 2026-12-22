@@ -70,9 +70,8 @@ pub fn welcome(state: &State, now: DateTime<Utc>) -> Toast {
     let mut lines = Vec::new();
     for event in &claimable {
         if let Some(until) = event.usable_until {
-            let scope = event.scope.as_ref().map(|s| format!(" ({s})")).unwrap_or_default();
             let name = event.provider.name();
-            lines.push(format!("{name} saved reset{scope}: use it by {}.", local_time(until)));
+            lines.push(format!("{name} saved reset: use it by {}.", local_time(until)));
         }
     }
     let latest: Vec<String> = Provider::ALL
@@ -156,11 +155,10 @@ mod tests {
         let now = "2026-12-20T00:00:00Z".parse().unwrap();
         let mut saved = event(Provider::Claude, Kind::Saved);
         saved.usable_until = Some("2026-12-25T07:59:00Z".parse().unwrap());
-        saved.scope = Some("Pro, Max".into());
         let mut state = State::default();
         assert!(state.absorb(vec![saved, event(Provider::Codex, Kind::Reset)], now).is_empty());
         let toast = welcome(&state, now);
-        assert!(toast.body.starts_with("Claude Code saved reset (Pro, Max): use it by Dec 2"));
+        assert!(toast.body.starts_with("Claude Code saved reset: use it by Dec 2"));
         assert!(toast.body.contains("Codex Dec 19"), "{}", toast.body);
         assert_eq!(toast.url.as_deref(), Some("https://x.com/a/status/1"));
     }

@@ -3,7 +3,8 @@ use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AnyThread, define_class, msg_send};
-use objc2_foundation::{NSBundle, NSError, NSString};
+use objc2_app_kit::NSWorkspace;
+use objc2_foundation::{NSBundle, NSError, NSString, NSURL};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification,
@@ -12,7 +13,6 @@ use objc2_user_notifications::{
     UNUserNotificationCenterDelegate,
 };
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::ptr::NonNull;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -192,7 +192,9 @@ fn deliver(toast: &Toast) {
 }
 
 pub fn open_url(url: &str) {
-    let _ = Command::new("/usr/bin/open").arg(url).status();
+    if let Some(url) = NSURL::URLWithString(&NSString::from_str(url)) {
+        NSWorkspace::sharedWorkspace().openURL(&url);
+    }
 }
 
 /// Uses the system's own login items, which the user can also see and change in System Settings.

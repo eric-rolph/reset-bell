@@ -43,3 +43,12 @@ save(icon, 256, "icon-256.png")
 icon.save(HERE / "icon.ico", sizes=[(n, n) for n in (16, 20, 24, 32, 48, 64, 128, 256)])
 save(bell("#ffb224"), 32, "tray.png")
 save(bell("#000000", 0.9), 44, "menubar.png")
+
+store = HERE.parent / "packaging" / "windows-store" / "images"
+store.mkdir(parents=True, exist_ok=True)
+for name, base in (("StoreLogo", 50), ("Square150x150Logo", 150), ("Square44x44Logo", 44)):
+    for scale in (100, 200, 400):
+        save(icon, base * scale // 100, store / f"{name}.scale-{scale}.png")
+for size in (16, 24, 32, 48, 256):
+    for form in ("", "_altform-unplated", "_altform-lightunplated"):
+        save(icon, size, store / f"Square44x44Logo.targetsize-{size}{form}.png")

@@ -4,7 +4,8 @@
 set -eu
 cd "$(dirname "$0")/../.."
 app="/Applications/Reset Bell.app"
-state="$HOME/Library/Application Support/Reset Bell/state.json"
+container="$HOME/Library/Containers/io.github.eric-rolph.reset-bell/Data"
+state="$container/Library/Application Support/Reset Bell/state.json"
 mkdir -p shots
 rm -rf "$app"
 cp -R "dist/Reset Bell.app" "$app"
@@ -22,10 +23,10 @@ delivered() {
 echo "--- first run"
 open --stderr "$PWD/first.log" "$app"
 sleep 8
+test -f "$state" # in the sandbox, and the trackers could be read from there
 if grep "notification delivered" first.log; then echo "delivered without permission"; exit 1; fi
 osascript tests/mac/allow.applescript
-sleep 3
-screencapture -x shots/first-run.png
+for i in 1 2 3; do screencapture -x "shots/first-run-$i.png"; sleep 1; done
 delivered first.log 1
 pkill -x reset-bell
 sleep 1

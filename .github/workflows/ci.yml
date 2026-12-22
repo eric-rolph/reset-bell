@@ -41,6 +41,32 @@ jobs:
           name: reset-bell-windows
           path: target/release/reset-bell.exe
           if-no-files-found: error
+      - run: packaging\windows-store\build.ps1
+        shell: pwsh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: store-package
+          path: dist/reset-bell-store.msix
+          if-no-files-found: error
+
+  store-certification:
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: store-package
+          path: package
+      - run: tests\windows-store\certify.ps1 package\reset-bell-store.msix
+        shell: pwsh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: store-certification
+          path: report.xml
+          if-no-files-found: ignore
 
   macos:
     runs-on: macos-latest
@@ -67,7 +93,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, macos]
+    needs: [windows, store-certification, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write

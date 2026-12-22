@@ -1,6 +1,6 @@
 [package]
 name = "reset-bell"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Desktop notifications when Claude Code, Codex or Antigravity usage limits are reset"
@@ -32,6 +32,7 @@ windows-registry = "0.6"
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace"] }
 objc2-foundation = "0.3"
 objc2-service-management = "0.3"
 objc2-user-notifications = "0.3"
