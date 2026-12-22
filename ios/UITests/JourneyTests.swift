@@ -40,11 +40,31 @@ final class JourneyTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'trackers'")).firstMatch.waitForExistence(timeout: 40))
         shot("1-latest")
+        audit(app, "Latest")
         app.tabBars.buttons["History"].tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'limits reset'")).firstMatch.waitForExistence(timeout: 10))
         shot("2-history")
+        audit(app, "History")
+        app.buttons["All products"].tap()
+        app.buttons["Codex"].tap()
+        XCTAssertTrue(app.staticTexts["Antigravity limits reset"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Codex limits reset"].firstMatch.exists)
         app.tabBars.buttons["Settings"].tap()
         XCTAssertTrue(app.switches["Play a sound"].waitForExistence(timeout: 10))
         shot("3-settings")
+        audit(app, "Settings")
+        app.tabBars.buttons["Latest"].tap()
+        XCUIDevice.shared.appearance = .dark
+        defer { XCUIDevice.shared.appearance = .light }
+        sleep(2)
+        shot("4-dark")
+    }
+
+    /// Apple's own accessibility checks: contrast, larger text, labels and touch targets.
+    private func audit(_ app: XCUIApplication, _ screen: String) {
+        try? app.performAccessibilityAudit { issue in
+            print("AUDIT \(screen): \(issue.compactDescription) \(issue.element?.label ?? "-")")
+            return true
+        }
     }
 }

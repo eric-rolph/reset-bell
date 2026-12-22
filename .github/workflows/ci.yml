@@ -105,7 +105,7 @@ jobs:
           phone=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("iPhone.*Pro Max"))] | last | .udid')
           set -o pipefail
           xcodebuild test -project ios/ResetBell.xcodeproj -scheme ResetBell -destination "id=$phone" \
-            -resultBundlePath result.xcresult | grep -E "error:|warning: .*\.swift|Test Case|\*\*|XCTAssert"
+            -resultBundlePath result.xcresult | grep -E "error:|warning: .*\.swift|Test Case|AUDIT|\*\*|XCTAssert"
       - name: Export the screenshots
         if: always()
         run: xcrun xcresulttool export attachments --path result.xcresult --output-path shots

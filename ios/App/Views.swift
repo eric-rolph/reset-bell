@@ -8,7 +8,6 @@ struct RootView: View {
             HistoryView().tabItem { Label("History", systemImage: "clock") }
             SettingsView().tabItem { Label("Settings", systemImage: "gearshape") }
         }
-        .tint(.orange)
     }
 }
 
@@ -108,15 +107,20 @@ struct HistoryView: View {
                         if !event.text.isEmpty { Text(event.text).font(.subheadline).lineLimit(4) }
                         Text("via \(event.source)").font(.caption).foregroundStyle(.secondary)
                     }
-                    .foregroundStyle(.primary)
                 }
+                // Without this a link shows all of its text in the accent color.
+                .buttonStyle(.plain)
             }
             .overlay { if shown.isEmpty { ContentUnavailableView("No resets yet", systemImage: "clock") } }
             .navigationTitle("History")
             .toolbar {
-                Picker("Product", selection: $product) {
-                    Text("All products").tag(String?.none)
-                    ForEach(products, id: \.self) { Text($0).tag(String?.some($0)) }
+                Menu {
+                    Picker("Product", selection: $product) {
+                        Text("All products").tag(String?.none)
+                        ForEach(products, id: \.self) { Text($0).tag(String?.some($0)) }
+                    }
+                } label: {
+                    Label(product ?? "All products", systemImage: "line.3.horizontal.decrease")
                 }
             }
         }

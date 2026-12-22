@@ -91,8 +91,7 @@ final class Checker {
     private func show(_ message: Core.Message) async {
         let content = UNMutableNotificationContent()
         content.title = message.title
-        content.body = message.body
-        content.subtitle = message.footer
+        content.body = "\(message.body)\n\(message.footer)"
         content.threadIdentifier = message.tag
         if let url = message.url { content.userInfo = ["url": url] }
         if settings.sound { content.sound = .default }
