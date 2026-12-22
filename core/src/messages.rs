@@ -1,7 +1,11 @@
 //! What the notifications say.
 
+use crate::feeds::shorten;
 use crate::model::{Event, Kind, Provider, State};
 use chrono::{DateTime, Local, Utc};
+
+/// Fits the four lines that Windows shows. It cuts off longer text in the middle of a word.
+const MAX_BODY_CHARS: usize = 150;
 
 /// A notification. Clicking it opens `url`.
 pub struct Toast {
@@ -57,7 +61,7 @@ pub fn one(event: &Event) -> Toast {
     body += &event.text;
     Toast {
         title: event.headline(),
-        body,
+        body: shorten(&body, MAX_BODY_CHARS),
         footer: format!("via {} · {}", event.source, local_time(event.date)),
         // Without a trusted link, the tracker's own page explains the reset.
         url: event.url.clone().or_else(|| Some(format!("https://{}/", event.source))),
@@ -151,6 +155,9 @@ mod tests {
         let mut max = event(Provider::Claude, Kind::Reset);
         max.scope = Some("Claude Max plans".into());
         assert_eq!(one(&max).body, "For Claude Max plans. Enjoy.");
+        max.text = "word ".repeat(60);
+        let long = one(&max).body;
+        assert!(long.ends_with("word…") && long.chars().count() <= MAX_BODY_CHARS, "{long}");
     }
 
     #[test]

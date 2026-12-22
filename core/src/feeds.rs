@@ -186,12 +186,17 @@ fn tidy(description: &str) -> String {
         .replace("&amp;", "&");
     let words: Vec<&str> = text.split_whitespace().filter(|word| !word.contains("://")).collect();
     let text = words.join(" ");
-    if text.chars().count() <= MAX_TEXT_CHARS {
-        return text;
+    shorten(&text, MAX_TEXT_CHARS)
+}
+
+/// Cuts at the end of a word.
+pub(crate) fn shorten(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
     }
-    let cut: String = text.chars().take(MAX_TEXT_CHARS - 1).collect();
-    let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(head, _)| head);
-    format!("{cut}…")
+    let cut: String = text.chars().take(max - 1).collect();
+    let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(whole_words, _)| whole_words);
+    format!("{}…", cut.trim_end_matches([',', ';', ':', '.', ' ']))
 }
 
 #[cfg(test)]
