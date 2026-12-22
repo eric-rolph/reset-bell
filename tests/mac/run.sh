@@ -49,12 +49,11 @@ delivered restart.log 0
 
 echo "--- a click on a notification opens the announcement"
 menu "Send a test notification" > menu.txt
-sleep 1
-screencapture -x shots/test-notification.png
-osascript -l JavaScript tests/mac/click.js banner "Test: this is how a reset looks"
+osascript -l JavaScript tests/mac/click.js banner "Test: this is how a reset looks" "$PWD/shots/banner.png"
 sleep 6
 screencapture -x shots/clicked.png
 delivered restart.log 1
+cat restart.log
 grep "opening https://github.com/eric-rolph/reset-bell" restart.log
 pgrep -x Safari
 pkill -x Safari

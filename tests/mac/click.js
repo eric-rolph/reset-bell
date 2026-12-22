@@ -1,7 +1,8 @@
 // Finds something on screen by its text and clicks it with the mouse, like a user would.
 //   osascript -l JavaScript click.js menu             lists Reset Bell's menu
 //   osascript -l JavaScript click.js menu "Check now" clicks an item in it
-//   osascript -l JavaScript click.js banner "Test:"   clicks the notification with this text
+//   osascript -l JavaScript click.js banner "Test:" "$PWD/banner.png"
+//                                                     takes a picture, then clicks this notification
 ObjC.import('CoreGraphics')
 
 function click(element) {
@@ -36,29 +37,40 @@ function menu(system, wanted) {
   return lines.join('\n')
 }
 
-function banner(system, wanted) {
-  const texts = []
+function banner(system, wanted, picture) {
+  let texts = []
+  // The innermost element with the text, which is the banner itself or a part of it.
   const search = element => {
-    const own = ['name', 'description', 'value'].map(key => attempt(() => String(element[key]()), ''))
-    texts.push(own.join(' '))
-    if (own.some(text => text.includes(wanted))) return element
     for (const child of attempt(() => element.uiElements(), [])) {
       const found = search(child)
       if (found) return found
     }
+    const own = ['name', 'description', 'value'].map(key => attempt(() => String(element[key]()), ''))
+    texts.push(own.join(' '))
+    return own.some(text => text.includes(wanted)) ? element : undefined
   }
   const center = system.processes.whose({ bundleIdentifier: 'com.apple.notificationcenterui' })[0]
-  for (const window of center.windows()) {
-    const found = search(window)
-    if (found) {
+  const place = element => [...element.position(), ...element.size()].join(' ')
+  for (let i = 0; i < 20; i++) {
+    texts = []
+    for (const window of attempt(() => center.windows(), [])) {
+      const found = search(window)
+      if (!found) continue
+      // It slides in, so wait until it stands still.
+      for (let last; last !== (last = place(found)); ) delay(0.5)
+      const me = Application.currentApplication()
+      me.includeStandardAdditions = true
+      if (picture) me.doShellScript(`screencapture -x '${picture}'`)
+      const what = `${found.role()} at ${place(found)}`
       click(found)
-      return `clicked "${wanted}"`
+      return `clicked "${wanted}", ${what}`
     }
+    delay(0.5)
   }
   throw new Error(`no notification with "${wanted}" in:\n${texts.join('\n')}`)
 }
 
-function run([where, text]) {
+function run([where, text, picture]) {
   const system = Application('System Events')
-  return where === 'menu' ? menu(system, text) : banner(system, text)
+  return where === 'menu' ? menu(system, text) : banner(system, text, picture)
 }

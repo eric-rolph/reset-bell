@@ -72,6 +72,7 @@ define_class!(
             done: &DynBlock<dyn Fn()>,
         ) {
             let url = response.notification().request().content().targetContentIdentifier();
+            eprintln!("notification clicked: {:?} {url:?}", response.actionIdentifier());
             if let Some(url) =
                 url.map(|url| url.to_string()).filter(|url| url.starts_with("https://"))
             {
