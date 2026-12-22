@@ -1,23 +1,30 @@
 //! The trackers, and how their public RSS and Atom feeds are turned into events.
 
 use crate::model::{Event, Kind, Provider};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDateTime, Utc};
 
-/// Real feeds are far smaller.
-pub const MAX_FEED_BYTES: u64 = 2 * 1024 * 1024;
+/// Four times the largest real feed. The phone apps stop downloading at the same size.
+pub const MAX_FEED_BYTES: u64 = 256 * 1024;
+/// Real feeds have one. Thousands of them would make a small feed fill the memory.
+const MAX_NAMESPACES: usize = 20;
 const MAX_TEXT_CHARS: usize = 220;
-/// Where official announcements appear. A notification that says "claim your reset" would be ideal
-/// for phishing, so links to anywhere else are dropped in case a tracker is ever compromised.
-const TRUSTED_SITES: [&str; 9] = [
-    "x.com",
-    "twitter.com",
+const PLANS: [&str; 9] =
+    ["free", "go", "plus", "pro", "max", "ultra", "team", "business", "enterprise"];
+/// Where vendors announce resets, besides X. A notification that says "claim your reset" would be ideal
+/// for phishing, so links to anywhere else are dropped in case a tracker is ever compromised. Only
+/// whole host names count, because anyone can publish on sites.google.com or share a page on claude.ai.
+const OFFICIAL_SITES: [&str; 11] = [
     "claude.com",
-    "claude.ai",
+    "www.claude.com",
+    "support.claude.com",
+    "status.claude.com",
     "anthropic.com",
+    "www.anthropic.com",
     "openai.com",
-    "chatgpt.com",
-    "google.com",
+    "help.openai.com",
+    "status.openai.com",
     "antigravity.google",
+    "www.antigravity.google",
 ];
 
 pub struct Source {
@@ -42,6 +49,9 @@ pub const SOURCES: [Source; 5] = [
 
 /// Reads a feed. A page without understandable entries is an error, not "no resets".
 pub fn parse(xml: &str, source: &Source) -> Result<Vec<Event>, String> {
+    if xml.len() as u64 > MAX_FEED_BYTES || xml.matches("xmlns").count() > MAX_NAMESPACES {
+        return Err("the feed is not a normal one".into());
+    }
     let doc = roxmltree::Document::parse(xml).map_err(|e| e.to_string())?;
     let mut entries = 0;
     let events: Vec<Event> = doc
@@ -83,6 +93,11 @@ fn parse_entry(entry: roxmltree::Node, source: &Source) -> Option<Event> {
         .with_timezone(&Utc);
 
     let title = text_of(&["title"]);
+    // A tracker posts this when a promised time has passed, whether or not the reset has happened.
+    // Taking it for the reset would be a false alarm and hide the real one.
+    if title.to_lowercase().contains("deadline reached") {
+        return None;
+    }
     let description = text_of(&["description", "summary"]);
     let link = entry
         .children()
@@ -91,9 +106,10 @@ fn parse_entry(entry: roxmltree::Node, source: &Source) -> Option<Event> {
         .unwrap_or_default();
 
     let all = format!("{title}\n{}\n{description}", categories.join("\n")).to_lowercase();
+    let use_by = use_by(description);
     let kind = if title.to_lowercase().contains("scheduled") {
         Kind::Announced
-    } else if all.contains("banked") || all.contains("saved reset") {
+    } else if use_by.is_some() || all.contains("banked") || all.contains("saved reset") {
         Kind::Saved
     } else {
         Kind::Reset
@@ -102,7 +118,8 @@ fn parse_entry(entry: roxmltree::Node, source: &Source) -> Option<Event> {
         .split_once("Usable until: ")
         .and_then(|(_, rest)| rest.split_whitespace().next())
         .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
-        .map(|value| value.with_timezone(&Utc));
+        .map(|value| value.with_timezone(&Utc))
+        .or(use_by.map(|(_, until)| until));
 
     Some(Event {
         provider,
@@ -131,39 +148,72 @@ fn provider_from(category: &str) -> Option<Provider> {
     }
 }
 
+/// The deadline that antireset.au adds behind the announcement ("... Use by 2026-12-25 07:59 UTC."),
+/// and the text before it.
+fn use_by(description: &str) -> Option<(&str, DateTime<Utc>)> {
+    let (text, rest) = description.trim_end_matches(['.', ' ']).rsplit_once("Use by ")?;
+    let until = NaiveDateTime::parse_from_str(rest, "%Y-%m-%d %H:%M UTC").ok()?;
+    Some((text, until.and_utc()))
+}
+
 fn safe_link(link: &str) -> Option<String> {
     let link = link.trim();
-    // A bare home page does not identify a reset, so there must be a path.
     let (host, path) = link.strip_prefix("https://")?.split_once('/')?;
     let host = host.to_ascii_lowercase();
-    let trusted = TRUSTED_SITES.iter().any(|site| {
-        host.strip_suffix(site).is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
-    });
-    let clean = link.len() <= 500
+    if host == "x.com" || host == "twitter.com" {
+        // Only posts: X also has pages that ask for access to the reader's account.
+        let (name, rest) = path.split_once("/status/")?;
+        let id = rest.split(['/', '?', '#']).next()?;
+        let post = (1..=15).contains(&name.len())
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && (1..=20).contains(&id.len())
+            && id.chars().all(|c| c.is_ascii_digit());
+        return post.then(|| format!("https://x.com/{name}/status/{id}"));
+    }
+    // A bare home page does not identify a reset, so there must be a path.
+    let clean = !path.is_empty()
+        && link.len() <= 500
         && link
             .chars()
-            .all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\'' | '<' | '>' | '\\' | '`'))
-        && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'));
-    (trusted && clean && !path.is_empty()).then(|| link.to_owned())
+            .all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\'' | '<' | '>' | '\\' | '`'));
+    (clean && OFFICIAL_SITES.contains(&host.as_str())).then(|| link.to_owned())
 }
 
 /// The plans a reset is limited to, or `None` when it is for everyone or the tracker does not say.
 fn narrow_scope(description: &str) -> Option<String> {
     let (_, rest) = description.split_once("Scope: ")?;
-    let scope = rest.split(" · ").next()?.split([']', '\n', '(']).next()?.trim();
+    let scope = visible(rest.split(" · ").next()?.split([']', '\n', '(']).next()?);
+    let scope = scope.trim();
     let lower = scope.to_lowercase();
+    let mut words = lower.split(|c: char| !c.is_alphanumeric());
+    let names_a_plan = words.any(|word| PLANS.contains(&word));
     let for_everyone = ["antigravity", "claude", "claude code", "codex"]
         .contains(&lower.trim_end_matches(" users"))
         || lower.split_whitespace().any(|word| word == "all")
         || ["every", "not stated", "global", "subset", "work and codex", "codex and chatgpt"]
             .iter()
             .any(|general| lower.contains(general));
-    (!for_everyone && (2..=60).contains(&scope.chars().count())).then(|| scope.to_owned())
+    // "all Plus and Pro users" is a limit, "all users" is not.
+    let scope = scope.strip_prefix("all ").unwrap_or(scope);
+    let shown = (names_a_plan || !for_everyone)
+        && (2..=60).contains(&scope.chars().count())
+        && !scope.contains("://");
+    shown.then(|| scope.to_owned())
+}
+
+/// Leaves out characters that cannot be seen or that turn the text around. They have no place in an
+/// announcement, but could make one look like something else.
+fn visible(text: &str) -> String {
+    let hidden = |c: char| {
+        matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}' | '\u{200c}' | '\u{200e}' | '\u{200f}'
+            | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+    };
+    text.chars().filter(|c| !hidden(*c)).collect()
 }
 
 /// Drops the labels trackers add around the announcement, links and extra whitespace.
 fn tidy(description: &str) -> String {
-    let mut text = description;
+    let mut text = use_by(description).map_or(description, |(text, _)| text);
     if let Some((label, rest)) = text.strip_prefix('[').and_then(|t| t.split_once("] "))
         && label.contains(" · ")
     {
@@ -186,6 +236,7 @@ fn tidy(description: &str) -> String {
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
         .replace("&amp;", "&");
+    let text = visible(&text);
     let words: Vec<&str> = text.split_whitespace().filter(|word| !word.contains("://")).collect();
     let text = words.join(" ");
     shorten(&text, MAX_TEXT_CHARS)
@@ -224,9 +275,12 @@ Scope: Pro, Max · Usable until: 2026-12-25T07:59:00.000Z · Source: @someone</d
     </channel></rss>"#;
 
     const ATOM: &str = r#"<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+      <title>Claude Usage Limit Reset (Pro+Max)</title><published>2026-11-10T21:59:00.000Z</published>
+      <link rel="alternate" href="https://x.com/a/status/100"/><category term="CLAUDE" label="Claude"/>
+      <summary type="text">One free full reset. Use by 2026-12-10 22:00 UTC.</summary></entry><entry>
       <title>Codex reset deadline reached</title><published>2026-12-20T00:00:07.428Z</published>
-      <link rel="alternate" href="https://x.com/a/status/100"/><category term="CODEX" label="Codex"/>
-      <summary type="text">Reset landing.</summary></entry></feed>"#;
+      <link rel="alternate" href="https://x.com/a/status/200"/><category term="CODEX" label="Codex"/>
+      <summary type="text">Reset landing tomorrow.</summary></entry></feed>"#;
 
     #[test]
     fn reads_rss() {
@@ -253,10 +307,22 @@ Scope: Pro, Max · Usable until: 2026-12-25T07:59:00.000Z · Source: @someone</d
     #[test]
     fn reads_atom() {
         let events = parse(ATOM, &SOURCES[1]).unwrap();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].provider, Provider::Codex);
-        assert_eq!(events[0].kind, Kind::Reset);
+        assert_eq!(events.len(), 1, "a passed deadline is not a reset");
+        assert_eq!(events[0].provider, Provider::Claude);
+        assert_eq!(events[0].kind, Kind::Saved);
+        assert_eq!(events[0].usable_until, Some("2026-12-10T22:00:00Z".parse().unwrap()));
+        assert_eq!(events[0].text, "One free full reset.");
         assert_eq!(events[0].url.as_deref(), Some("https://x.com/a/status/100"));
+    }
+
+    #[test]
+    fn a_deadline_in_words_is_left_alone() {
+        for text in
+            ["Use by December 10.", "Use by 2026-12-10", "Use by 2026-12-10 22:00 UTC or so"]
+        {
+            assert_eq!(use_by(text), None, "{text}");
+            assert_eq!(tidy(text), text);
+        }
     }
 
     #[test]
@@ -266,7 +332,10 @@ Scope: Pro, Max · Usable until: 2026-12-25T07:59:00.000Z · Source: @someone</d
             "Codex users (once)",
             "all paid plans",
             "everyone's accounts",
+            "all paid users of Codex and ChatGPT Work",
+            "subset",
             "not stated",
+            "https://claude-free.example/claim",
         ] {
             assert_eq!(
                 narrow_scope(&format!("Reset. Scope: {general} · Source: @a")),
@@ -277,6 +346,10 @@ Scope: Pro, Max · Usable until: 2026-12-25T07:59:00.000Z · Source: @someone</d
         assert_eq!(
             narrow_scope("[Codex · Scope: Claude Max plans] Hi").as_deref(),
             Some("Claude Max plans")
+        );
+        assert_eq!(
+            narrow_scope("Hi\n\nScope: all Plus, Pro and Business users · Source: @a").as_deref(),
+            Some("Plus, Pro and Business users")
         );
     }
 
@@ -297,28 +370,55 @@ Scope: Pro, Max · Usable until: 2026-12-25T07:59:00.000Z · Source: @someone</d
 
     #[test]
     fn links() {
-        for good in ["https://x.com/a/status/1", "https://support.claude.com/en/articles/1"] {
-            assert!(safe_link(good).is_some(), "{good}");
+        for good in [
+            "https://x.com/a_1/status/1",
+            "https://support.claude.com/en/articles/1",
+            "https://openai.com/devday/2026/",
+        ] {
+            assert_eq!(safe_link(good).as_deref(), Some(good));
+        }
+        for same in ["https://twitter.com/a/status/1?s=20", " https://X.com/a/status/1/photo/1 "] {
+            assert_eq!(safe_link(same).as_deref(), Some("https://x.com/a/status/1"));
         }
         for bad in [
-            "http://x.com/a",
+            "http://x.com/a/status/1",
             "file:///C:/x.exe",
             "https://",
             "https://x.com",
             "https://x.com/",
-            "https://x.com/a b",
-            "https://x.com/\"><script>",
+            "https://x.com/a",
+            "https://x.com/a/status/",
+            "https://x.com/a/status/1b",
+            "https://x.com/i/oauth2/authorize?client_id=1&x=/status/1",
+            "https://openai.com",
+            "https://openai.com/",
+            "https://openai.com/a b",
+            "https://openai.com/\"><script>",
             "ms-settings:privacy",
             "",
             "https://claude-reset.example/claim",
-            "https://notx.com/a",
-            "https://x.com.evil.example/a",
-            "https://x.com@evil.example/a",
-            "https://x.com:8443/a",
-            "https://evil.example/x.com/a",
+            "https://notx.com/a/status/1",
+            "https://x.com.evil.example/a/status/1",
+            "https://x.com@evil.example/a/status/1",
+            "https://openai.com@evil.example/a",
+            "https://openai.com:8443/a",
+            "https://evil.example/openai.com/a",
+            // Anyone can publish here, and some of these send the reader on to any other website.
+            "https://sites.google.com/view/claim",
+            "https://translate.google.com/translate?u=https://evil.example/",
+            "https://www.google.com/url?q=https://evil.example/",
+            "https://claude.ai/public/artifacts/1",
+            "https://chatgpt.com/share/1",
         ] {
             assert_eq!(safe_link(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn hidden_characters_are_removed() {
+        let text = "go\u{200b} \u{202e}moc.live\u{202c} 👩\u{200d}💻 now\u{feff}";
+        assert_eq!(tidy(text), "go moc.live 👩\u{200d}💻 now");
+        assert_eq!(narrow_scope("Scope: \u{202e}Max\u{ad} plans").as_deref(), Some("Max plans"));
     }
 
     #[test]
@@ -351,15 +451,24 @@ Scope: Pro, Max · Usable until: 2026-12-25T07:59:00.000Z · Source: @someone</d
     }
 
     #[test]
-    fn a_huge_feed_is_handled_quickly() {
+    fn a_large_feed_is_handled_quickly_and_a_huge_one_refused() {
         let item = "<item><title>Codex Full Reset</title><category>Codex</category>\
                     <pubDate>Mon, 21 Dec 2026 19:00:00 GMT</pubDate></item>";
-        let feed = format!("<rss><channel>{}</channel></rss>", item.repeat(12_000));
+        let feed = |items| format!("<rss><channel>{}</channel></rss>", item.repeat(items));
+        assert!(parse(&feed(3000), &SOURCES[0]).is_err());
         let start = std::time::Instant::now();
-        let events = parse(&feed, &SOURCES[0]).unwrap();
+        let events = parse(&feed(1800), &SOURCES[0]).unwrap();
         let mut state = crate::model::State { initialized: true, ..Default::default() };
         let now = "2026-12-21T20:00:00Z".parse().unwrap();
         assert_eq!(state.absorb(events, now).len(), 1);
         assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn namespace_bombs_are_refused() {
+        let names: String = (0..5000).map(|n| format!(" xmlns:a{n}='b'")).collect();
+        let feed = format!("<rss{names}><channel>{}</channel></rss>", "<a/>".repeat(20_000));
+        assert!((feed.len() as u64) < MAX_FEED_BYTES);
+        assert!(parse(&feed, &SOURCES[0]).is_err());
     }
 }

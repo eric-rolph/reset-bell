@@ -95,7 +95,7 @@ fn process(input: &str) -> Result<String, String> {
                 text: event.text.clone(),
                 scope: event.scope.clone(),
                 source: event.source.clone(),
-                url: messages::one(event).url,
+                url: event.url.clone(),
                 date: event.date.timestamp(),
                 usable_until: event.usable_until.map(|until| until.timestamp()),
             })

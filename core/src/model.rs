@@ -144,15 +144,27 @@ impl State {
         let first_run = !self.initialized;
         self.initialized = true;
 
-        // Resets that happened take precedence over the posts that promised them.
-        incoming.sort_by_key(|event| !event.landed());
+        // Resets that happened take precedence over the posts that promised them. Older reports come
+        // first, so that a later confirmation does not count as the time of the reset and hide the next
+        // one. Within an hour the order stays as it is: the preferred source first.
+        incoming.sort_by_key(|event| (!event.landed(), event.date.timestamp().div_euclid(3600)));
         let mut fresh = Vec::new();
         for event in incoming {
             if event.date > now + CLOCK_SKEW {
                 continue;
             }
             match self.events.iter_mut().find(|known| describes_same_reset(known, &event)) {
-                Some(known) => known.usable_until = known.usable_until.or(event.usable_until),
+                Some(known) => {
+                    // Another tracker may say more clearly that this post is about a reset to save.
+                    if known.landed()
+                        && event.kind == Kind::Saved
+                        && event.usable_until.is_some()
+                        && same_link(known, &event)
+                    {
+                        known.kind = Kind::Saved;
+                    }
+                    known.usable_until = known.usable_until.or(event.usable_until);
+                }
                 None => {
                     self.events.push(event.clone());
                     fresh.push(event);
@@ -192,9 +204,7 @@ fn describes_same_reset(known: &Event, new: &Event) -> bool {
         return false;
     }
     let apart = (known.date - new.date).abs();
-    let same_link = known.url.is_some()
-        && known.url.as_deref().map(link_key) == new.url.as_deref().map(link_key)
-        && apart <= SAME_LINK_WINDOW;
+    let same_link = same_link(known, new) && apart <= SAME_LINK_WINDOW;
     match (known.landed(), new.landed()) {
         (true, true) | (false, false) => {
             let window = if known.kind == new.kind { SAME_RESET_WINDOW } else { OTHER_KIND_WINDOW };
@@ -205,6 +215,10 @@ fn describes_same_reset(known: &Event, new: &Event) -> bool {
         // A reset landing is news even though it was announced earlier.
         (false, true) => false,
     }
+}
+
+fn same_link(one: &Event, other: &Event) -> bool {
+    one.url.is_some() && one.url.as_deref().map(link_key) == other.url.as_deref().map(link_key)
 }
 
 /// Trackers link the same X post in different ways (x.com, twitter.com, tracking parameters),
@@ -318,6 +332,38 @@ mod tests {
             now += Duration::minutes(10);
         }
         assert!(sent <= 6, "{sent} notifications in a day");
+    }
+
+    /// Seen together after a pause, a reset and its confirmation count from the first of the two. The next
+    /// reset, 22 hours after the first and 12 after the confirmation, is then still news.
+    #[test]
+    fn a_confirmation_does_not_hide_the_next_reset() {
+        let mut state = running();
+        let first = event(Codex, Reset, "2026-10-22T06:55:00Z", "https://x.com/a/status/1");
+        let done = event(Codex, Reset, "2026-10-22T17:00:00Z", "https://x.com/a/status/2");
+        let next = event(Codex, Reset, "2026-10-23T04:46:00Z", "https://x.com/a/status/3");
+        let both = vec![done, first];
+        assert_eq!(state.absorb(both.clone(), at("2026-10-22T18:00:00Z")).len(), 1);
+        let all = [vec![next.clone()], both].concat();
+        assert_eq!(state.absorb(all, at("2026-10-23T05:00:00Z")), vec![next]);
+    }
+
+    #[test]
+    fn a_better_report_of_the_same_post_corrects_the_history() {
+        let mut state = running();
+        let vague = event(Claude, Reset, "2026-12-19T19:00:00Z", "https://x.com/a/status/1");
+        let mut exact = event(Claude, Saved, "2026-12-19T19:00:30Z", "https://x.com/a/status/1");
+        exact.usable_until = Some(at("2026-12-25T07:59:00Z"));
+        assert_eq!(state.absorb(vec![vague], at(NOW)).len(), 1);
+        assert!(state.absorb(vec![exact.clone()], at(NOW)).is_empty(), "no second notification");
+        assert_eq!(state.claimable(at(NOW)).len(), 1);
+
+        // Another post is another matter, even when it counts as the same reset.
+        let mut state = running();
+        let normal = event(Claude, Reset, "2026-12-19T16:00:00Z", "https://x.com/a/status/2");
+        state.absorb(vec![normal], at(NOW));
+        state.absorb(vec![exact], at(NOW));
+        assert_eq!(state.events[0].kind, Reset);
     }
 
     #[test]

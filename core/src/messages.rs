@@ -14,7 +14,7 @@ const FOR_DETAILS: &str = if cfg!(any(target_os = "ios", target_os = "android"))
     "Open the bell's menu for details"
 };
 
-/// A notification. Clicking it opens `url`.
+/// A notification. Clicking it opens `url`, or the app when there is none.
 pub struct Toast {
     pub title: String,
     pub body: String,
@@ -45,8 +45,10 @@ pub fn news(events: &[Event]) -> Option<Toast> {
                 .take(4)
                 .map(|event| format!("{} ({})", event.headline(), day(event.date)))
                 .collect();
+            let what =
+                if several.iter().all(Event::landed) { "new resets" } else { "reset updates" };
             Some(Toast {
-                title: format!("{} new resets", several.len()),
+                title: format!("{} {what}", several.len()),
                 body: lines.join("\n"),
                 footer: FOR_DETAILS.into(),
                 url: None,
@@ -70,8 +72,7 @@ pub fn one(event: &Event) -> Toast {
         title: event.headline(),
         body: shorten(&body, MAX_BODY_CHARS),
         footer: format!("via {} · {}", event.source, local_time(event.date)),
-        // Without a trusted link, the tracker's own page explains the reset.
-        url: event.url.clone().or_else(|| Some(format!("https://{}/", event.source))),
+        url: event.url.clone(),
         // A newer notification about a product replaces the previous one.
         tag: match (event.provider, event.kind) {
             (Provider::Claude, Kind::Saved) => "claude-saved",
@@ -168,10 +169,16 @@ mod tests {
     }
 
     #[test]
-    fn an_untrusted_link_falls_back_to_the_tracker() {
+    fn without_an_official_link_there_is_none() {
         let mut odd = event(Provider::Codex, Kind::Reset);
         odd.url = None;
-        assert_eq!(one(&odd).url.as_deref(), Some("https://tracker.example/"));
+        assert_eq!(one(&odd).url, None, "not even the tracker's own page, which may be hacked");
+    }
+
+    #[test]
+    fn a_promise_is_not_counted_as_a_reset() {
+        let both = [event(Provider::Codex, Kind::Reset), event(Provider::Claude, Kind::Announced)];
+        assert_eq!(news(&both).unwrap().title, "2 reset updates");
     }
 
     #[test]
