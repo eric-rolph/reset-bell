@@ -24,13 +24,25 @@ fi
 echo "--- the release build"
 adb uninstall $app >/dev/null 2>&1 || true
 adb install -r apks/release.apk
-adb shell pm grant $app android.permission.POST_NOTIFICATIONS 2>/dev/null || true
 adb logcat -c || true
-adb shell am start -W -n $app/.MainActivity | grep -E "Status|TotalTime"
-sleep 12
-adb shell uiautomator dump /sdcard/screen.xml >/dev/null
-adb shell cat /sdcard/screen.xml > screen.xml
-grep -o "Checked [^\"]*trackers" screen.xml
+screen() { adb shell "rm -f /sdcard/screen.xml; uiautomator dump /sdcard/screen.xml" >/dev/null 2>&1; adb shell cat /sdcard/screen.xml > screen.xml; }
+for start in 1 2 3 4 5; do
+  adb shell pm clear $app >/dev/null
+  adb shell pm grant $app android.permission.POST_NOTIFICATIONS 2>/dev/null || true
+  adb shell am start -W -n $app/.MainActivity | grep -E "Status|TotalTime"
+  began=$(date +%s)
+  until screen && grep -o "Checked [^\"]*trackers" screen.xml; do
+    if [ $(($(date +%s) - began)) -gt 60 ]; then
+      grep -oE ' text="[^"]+"' screen.xml || cat screen.xml
+      adb shell screencap -p /data/local/tmp/failed-release.png
+      adb pull /data/local/tmp/failed-release.png shots/ >/dev/null
+      adb logcat -d | grep -iE "resetbell|AndroidRuntime|ANR" | tail -30
+      exit 1
+    fi
+    sleep 1
+  done
+  echo "start $start: shown after $(($(date +%s) - began)) s"
+done
 adb shell input keyevent HOME
 line=$(adb shell dumpsys jobscheduler | grep -E "JOB [^ ]*/[0-9]+:.*$app" | head -1)
 echo "background job: $line"
