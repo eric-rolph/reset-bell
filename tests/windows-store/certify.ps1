@@ -8,7 +8,7 @@ $signtool = Get-ChildItem "$kits\bin\10.*\x64\signtool.exe" | Select-Object -Las
 
 $certificate = New-SelfSignedCertificate -Type Custom -Subject 'CN=Reset Bell Test' -KeyUsage DigitalSignature `
     -CertStoreLocation Cert:\CurrentUser\My -TextExtension '2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}'
-Export-Certificate $certificate -FilePath test.cer | Out-Null
+Export-Certificate -Cert $certificate -FilePath test.cer | Out-Null
 Import-Certificate test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
 & $signtool sign /q /fd SHA256 /sha1 $certificate.Thumbprint $Package
 if ($LASTEXITCODE) { throw 'signing the test package failed' }
