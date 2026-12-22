@@ -28,7 +28,7 @@ name, icon, subtitle or keywords. Keep it that way.
 | Category | Developer Tools |
 | Price | Free |
 | Keywords (Apple) | usage,limit,reset,quota,alert,notification,developer,coding,assistant,menu bar,tracker |
-| Pictures | [`packaging/pictures`](pictures), and the `iphone-screenshots` and `android-screenshots` of a CI run |
+| Pictures | [`packaging/pictures`](pictures), one set per store |
 | Privacy policy | https://github.com/eric-rolph/reset-bell/blob/main/PRIVACY.md |
 | Support | https://github.com/eric-rolph/reset-bell/issues |
 

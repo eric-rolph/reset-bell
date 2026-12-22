@@ -4,8 +4,15 @@ use crate::feeds::shorten;
 use crate::model::{Event, Kind, Provider, State};
 use chrono::{DateTime, Local, Utc};
 
-/// Fits the four lines that Windows shows. It cuts off longer text in the middle of a word.
-const MAX_BODY_CHARS: usize = 150;
+/// Fits the four lines that Windows shows, where longer text is cut off in the middle of a word. Apple's
+/// banners have four lines in all, and the last one names the tracker.
+const MAX_BODY_CHARS: usize = if cfg!(target_vendor = "apple") { 110 } else { 150 };
+
+const FOR_DETAILS: &str = if cfg!(any(target_os = "ios", target_os = "android")) {
+    "Open the app for details"
+} else {
+    "Open the bell's menu for details"
+};
 
 /// A notification. Clicking it opens `url`.
 pub struct Toast {
@@ -41,7 +48,7 @@ pub fn news(events: &[Event]) -> Option<Toast> {
             Some(Toast {
                 title: format!("{} new resets", several.len()),
                 body: lines.join("\n"),
-                footer: "Open the bell's menu for details".into(),
+                footer: FOR_DETAILS.into(),
                 url: None,
                 tag: "news",
                 silent: true,
@@ -85,14 +92,14 @@ pub fn welcome(state: &State, now: DateTime<Utc>) -> Toast {
     for event in &claimable {
         if let Some(until) = event.usable_until {
             let name = event.provider.name();
-            lines.push(format!("{name} saved reset: use it by {}.", local_time(until)));
+            lines.push(format!("{name} saved reset: use it by {}", local_time(until)));
         }
     }
     let latest: Vec<String> = Provider::ALL
         .iter()
         .filter_map(|p| state.latest(*p).map(|e| format!("{} {}", p.name(), day(e.date))))
         .collect();
-    lines.push(format!("Latest resets: {}.", latest.join(", ")));
+    lines.push(format!("Latest resets: {}", latest.join(", ")));
     Toast {
         title: "Reset Bell is on".into(),
         body: lines.join("\n"),
