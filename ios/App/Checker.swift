@@ -106,10 +106,18 @@ final class Checker {
         try? await UNUserNotificationCenter.current().add(request)
     }
 
+    /// One tracker that does not answer must not hold up the others for long.
+    nonisolated private static let session = {
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = 8
+        configuration.timeoutIntervalForResource = 10
+        return URLSession(configuration: configuration)
+    }()
+
     nonisolated private static func download(_ url: URL) async -> String? {
-        var request = URLRequest(url: url, cachePolicy: .reloadRevalidatingCacheData, timeoutInterval: 20)
+        var request = URLRequest(url: url, cachePolicy: .reloadRevalidatingCacheData, timeoutInterval: 8)
         request.setValue("reset-bell-ios/1.0", forHTTPHeaderField: "User-Agent")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await session.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200, data.count < 2 * 1024 * 1024
         else { return nil }
         return String(decoding: data, as: UTF8.self)

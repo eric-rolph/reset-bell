@@ -1,15 +1,17 @@
 package io.github.ericrolph.resetbell
 
 import android.util.AtomicFile
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -22,6 +24,7 @@ import java.net.URL
 class Checker(
     file: File,
     private val download: suspend (String) -> String? = ::downloadFeed,
+    private val patience: Long = 10_000,
     private val notify: (Message) -> Unit,
 ) {
     data class State(
@@ -34,6 +37,7 @@ class Checker(
 
     private val file = AtomicFile(file)
     private val running = Mutex()
+    private val downloads = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var core: String? = null
     private var events = JSONArray()
     private val current = MutableStateFlow(load())
@@ -45,15 +49,22 @@ class Checker(
         if (state.failed || state.lastCheck == null || now - state.lastCheck !in 0..<60_000) check(now)
     }
 
-    /** Returns the notification it passed on, if any. */
-    suspend fun check(now: Long = System.currentTimeMillis()): Message? {
-        if (!running.tryLock()) return null
+    /**
+     * Returns the notification it passed on, if any. It finishes even if the screen that started it is gone,
+     * for example because the phone was turned. The next screen shows the result.
+     */
+    suspend fun check(now: Long = System.currentTimeMillis()): Message? = withContext(NonCancellable) {
+        if (!running.tryLock()) return@withContext null
         try {
-            val bodies = coroutineScope { Core.feeds.map { async { download(it) } }.awaitAll() }
+            // One tracker that does not answer must not hold up the others. Its download ends by itself.
+            val end = System.nanoTime() / 1_000_000 + patience
+            val bodies = Core.feeds.map { downloads.async { download(it) } }.map {
+                withTimeoutOrNull((end - System.nanoTime() / 1_000_000).coerceAtLeast(1)) { it.await() }
+            }
             val output = withContext(Dispatchers.Default) { Core.check(core, current.value.settings, bodies, now) }
             if (output == null || output.working == 0) {
                 current.update { it.copy(failed = true) }
-                return null
+                return@withContext null
             }
             core = output.state
             events = output.events
@@ -62,7 +73,7 @@ class Checker(
             }
             withContext(Dispatchers.IO) { save() }
             output.message?.let(notify)
-            return output.message
+            output.message
         } finally {
             running.unlock()
         }
@@ -118,8 +129,8 @@ private suspend fun downloadFeed(address: String): String? = withContext(Dispatc
     val start = System.nanoTime()
     val connection = URL(address).openConnection() as HttpURLConnection
     try {
-        connection.connectTimeout = 15_000
-        connection.readTimeout = 15_000
+        connection.connectTimeout = 8_000
+        connection.readTimeout = 8_000
         connection.setRequestProperty("User-Agent", "reset-bell-android/1.0")
         if (connection.responseCode != 200) return@withContext null
         val bytes = ByteArrayOutputStream()
@@ -134,8 +145,8 @@ private suspend fun downloadFeed(address: String): String? = withContext(Dispatc
             }
         }
         bytes.toByteArray().decodeToString()
-    } catch (_: IOException) {
-        null
+    } catch (_: Exception) {
+        null // Whatever a tracker answers, the others still count.
     } finally {
         connection.disconnect()
     }

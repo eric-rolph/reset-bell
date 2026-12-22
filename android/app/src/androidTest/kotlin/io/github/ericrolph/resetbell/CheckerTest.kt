@@ -2,8 +2,9 @@ package io.github.ericrolph.resetbell
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -92,6 +93,25 @@ class CheckerTest {
         assertEquals("one check", 5, downloads)
         checker.checkIfDue(now + 61_000)
         assertEquals(10, downloads)
+    }
+
+    @Test fun aSilentTrackerDoesNotHoldUpTheOthers() = runBlocking {
+        val checker = Checker(file, { if (it == Core.feeds.first()) delay(20_000); old }, patience = 500) { sent += it }
+        val start = System.nanoTime()
+        checker.check(now)
+        assertEquals(4, checker.state.value.working)
+        assertTrue((System.nanoTime() - start) / 1_000_000 < 3000)
+    }
+
+    @Test fun turningThePhoneDoesNotLoseACheck() = runBlocking {
+        val checker = Checker(file, { delay(500); old }) { sent += it }
+        val screen = launch { checker.checkIfDue(now) }
+        delay(100)
+        screen.cancel()
+        checker.checkIfDue(now) // the new screen, while the first check still runs
+        screen.join()
+        assertEquals(now, checker.state.value.lastCheck)
+        assertEquals(5, checker.state.value.working)
     }
 
     @Test fun aDamagedFileStartsOver() {
