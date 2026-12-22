@@ -1,0 +1,45 @@
+"""Draws every icon the app uses. Needs Pillow: python assets/make_icons.py"""
+
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+HERE = Path(__file__).parent
+S = 1024  # drawing size; results are scaled down from it
+
+
+def bell(color, scale=1.0):
+    """A bell whose clapper sits below the rim, centred on a transparent square."""
+    image = Image.new("RGBA", (S, S))
+    d = ImageDraw.Draw(image)
+    d.ellipse((452, 70, 572, 190), fill=color)  # knob
+    d.pieslice((262, 130, 762, 630), 180, 360, fill=color)  # dome
+    d.polygon([(262, 378), (762, 378), (800, 640), (224, 640)], fill=color)  # body
+    d.polygon([(224, 636), (800, 636), (890, 760), (134, 760)], fill=color)  # flare
+    d.rounded_rectangle((112, 730, 912, 806), 38, fill=color)  # rim
+    d.pieslice((402, 742, 622, 962), 0, 180, fill=color)  # clapper
+    d.rectangle((380, 806, 644, 846), fill=(0, 0, 0, 0))  # gap above the clapper
+    if scale != 1.0:
+        size = round(S * scale)
+        small = image.resize((size, size), Image.LANCZOS)
+        image = Image.new("RGBA", (S, S))
+        image.paste(small, ((S - size) // 2, (S - size) // 2))
+    return image
+
+
+def app_icon():
+    tile = Image.new("RGBA", (S, S))
+    ImageDraw.Draw(tile).rounded_rectangle((64, 64, 960, 960), 200, fill="#1d2433")
+    return Image.alpha_composite(tile, bell("#ffb224", 0.62))
+
+
+def save(image, size, name):
+    image.resize((size, size), Image.LANCZOS).save(HERE / name, optimize=True)
+
+
+icon = app_icon()
+save(icon, 1024, "icon-1024.png")
+save(icon, 256, "icon-256.png")
+icon.save(HERE / "icon.ico", sizes=[(n, n) for n in (16, 20, 24, 32, 48, 64, 128, 256)])
+save(bell("#ffb224"), 32, "tray.png")
+save(bell("#000000", 0.9), 44, "menubar.png")

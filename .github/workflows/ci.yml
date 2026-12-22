@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Run the app for a moment
+        shell: pwsh
+        env:
+          RESET_BELL_DATA_DIR: ${{ runner.temp }}\reset-bell
+        run: |
+          $app = Start-Process target\release\reset-bell.exe -PassThru
+          Start-Sleep 30
+          if ($app.HasExited) { throw "the app quit with code $($app.ExitCode)" }
+          $app | Stop-Process
+          $state = Get-Content "$env:RESET_BELL_DATA_DIR\state.json" -Raw | ConvertFrom-Json
+          if (-not $state.initialized) { throw "the first check did not finish" }
+          "$($state.events.Count) resets on record"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: reset-bell-windows
+          path: target/release/reset-bell.exe
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+      - run: packaging/macos.sh
+      - name: Run the app for a moment
+        env:
+          RESET_BELL_DATA_DIR: ${{ runner.temp }}/reset-bell
+        run: |
+          bin="dist/Reset Bell.app/Contents/MacOS/reset-bell"
+          "$bin" --check
+          "$bin" > app.log 2>&1 &
+          app=$!
+          sleep 30
+          screencapture -x screen.png || true
+          cat app.log
+          kill "$app"
+          jq -e '.initialized' "$RESET_BELL_DATA_DIR/state.json"
+          jq '.events | length' "$RESET_BELL_DATA_DIR/state.json"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: macos-screenshot
+          path: screen.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        with:
+          name: reset-bell-macos
+          path: dist/reset-bell-macos.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: reset-bell-*
+          path: files
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
