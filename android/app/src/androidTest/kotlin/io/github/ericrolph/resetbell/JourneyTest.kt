@@ -78,7 +78,7 @@ class JourneyTest {
     @Test fun aNewResetIsNotified() {
         val file = File(context.cacheDir, "journey.json").apply { delete() }
         var body = feed(1, 5 * 86_400_000)
-        app.checker = Checker(file, { body }) { Notifier.show(app, it) }
+        app.checker = Checker(file, { url -> body.takeIf { url == Core.feeds.first() } }) { Notifier.show(app, it) }
         open()
         text("5 days ago")
         if (Build.VERSION.SDK_INT >= 33) {
