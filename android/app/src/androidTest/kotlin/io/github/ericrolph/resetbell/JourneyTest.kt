@@ -92,6 +92,9 @@ class JourneyTest {
             assertFalse("must not ask before the tap", device.hasObject(By.text("Allow")))
             text("Turn on notifications").click()
             device.wait(Until.findObject(By.text("Allow")), 10_000).click()
+            // While the dialog closes, the button behind it cannot be seen either.
+            for (i in 1..100) if (!Notifier.enabled(context)) Thread.sleep(100)
+            text("5 days ago")
             assertTrue(device.wait(Until.gone(By.text("Turn on notifications")), 5000))
         }
         assertTrue(Notifier.enabled(context))

@@ -62,9 +62,6 @@ pub struct Event {
     #[serde(default)]
     pub scope: Option<String>,
     pub usable_until: Option<DateTime<Utc>>,
-    /// First reported as a normal reset, and only later as one to save.
-    #[serde(default)]
-    pub corrected: bool,
     /// Host name of the tracker that reported it.
     pub source: String,
 }
@@ -165,7 +162,6 @@ impl State {
                         && same_link(known, &event)
                     {
                         known.kind = Kind::Saved;
-                        known.corrected = true;
                     }
                     if known.kind == Kind::Saved {
                         known.usable_until = known.usable_until.or(event.usable_until);
@@ -215,9 +211,7 @@ fn describes_same_reset(known: &Event, new: &Event) -> bool {
     let same_link = same_link(known, new) && apart <= SAME_LINK_WINDOW;
     match (known.landed(), new.landed()) {
         (true, true) | (false, false) => {
-            // Trackers may also list the confirmation of a corrected one as a normal reset.
-            let same_kind = known.kind == new.kind || known.corrected;
-            let window = if same_kind { SAME_RESET_WINDOW } else { OTHER_KIND_WINDOW };
+            let window = if known.kind == new.kind { SAME_RESET_WINDOW } else { OTHER_KIND_WINDOW };
             same_link || apart <= window
         }
         // The promised reset has already landed, so the promise is no longer news.
@@ -260,7 +254,6 @@ mod tests {
             text: String::new(),
             scope: None,
             usable_until: None,
-            corrected: false,
             source: "test".into(),
         }
     }
@@ -375,20 +368,6 @@ mod tests {
         state.absorb(vec![normal], at(NOW));
         state.absorb(vec![exact], at(NOW));
         assert_eq!(state.events[0].kind, Reset);
-    }
-
-    /// The times are those of two real posts, listed as a normal and later as a saved reset.
-    #[test]
-    fn a_correction_does_not_make_the_confirmation_news() {
-        let mut state = running();
-        let vague = event(Codex, Reset, "2026-10-07T19:19:00Z", "https://x.com/a/status/1");
-        let done = event(Codex, Reset, "2026-10-08T03:44:00Z", "https://x.com/a/status/2");
-        let mut exact = Event { kind: Saved, ..vague.clone() };
-        exact.usable_until = Some(at("2026-11-07T19:00:00Z"));
-        assert_eq!(state.absorb(vec![vague], at("2026-10-07T19:30:00Z")).len(), 1);
-        assert!(state.absorb(vec![done.clone()], at("2026-10-08T03:50:00Z")).is_empty());
-        assert!(state.absorb(vec![exact], at("2026-10-08T04:00:00Z")).is_empty());
-        assert!(state.absorb(vec![done], at("2026-10-08T05:00:00Z")).is_empty());
     }
 
     #[test]

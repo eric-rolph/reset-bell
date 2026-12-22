@@ -32,7 +32,7 @@ const PRIVACY_POLICY: &str = "https://github.com/eric-rolph/reset-bell/blob/main
 /// To the thread that checks the trackers.
 enum Request {
     Check,
-    /// Notice when the user allows notifications.
+    /// Read again whether notifications are allowed, and if not, notice when they are.
     Watch,
 }
 
@@ -101,6 +101,8 @@ pub fn run(dir: PathBuf, from_notification: bool) -> Result<(), String> {
             Event::UserEvent(Message::Checked(results)) => {
                 status.text = record(&mut state, results);
                 save(&dir, &state);
+                // Windows knows the setting only once the app has sent its first notification.
+                let _ = request.send(Request::Watch);
                 if let Some(tray) = &tray {
                     tray.refresh(&state, &status);
                 }

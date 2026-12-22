@@ -82,10 +82,12 @@ pub fn show(toast: Toast) -> Result<()> {
     document.LoadXml(&HSTRING::from(toast_xml(&toast))).map_err(text)?;
     let notification = ToastNotification::CreateToastNotification(&document).map_err(text)?;
     notification.SetTag(&HSTRING::from(toast.tag)).map_err(text)?;
+    notifier()?.Show(&notification).map_err(text)?;
+    // Asked only afterwards: Windows may not know the setting until it gets a notification.
     if notifications_off() {
         return Err("notifications are turned off in Windows Settings".into());
     }
-    notifier()?.Show(&notification).map_err(text)
+    Ok(())
 }
 
 fn notifier() -> Result<ToastNotifier> {
@@ -100,9 +102,12 @@ fn notifier() -> Result<ToastNotifier> {
 /// Whether they are turned off for this app or for all, by the user or an administrator. Windows does
 /// not know the setting before an app's first notification.
 pub fn notifications_off() -> bool {
-    notifier()
-        .and_then(|notifier| notifier.Setting().map_err(text))
-        .is_ok_and(|setting| setting != NotificationSetting::Enabled)
+    matches!(
+        notifier().map(|notifier| notifier.Setting()),
+        Ok(Ok(NotificationSetting::DisabledForApplication
+            | NotificationSetting::DisabledForUser
+            | NotificationSetting::DisabledByGroupPolicy))
+    )
 }
 
 pub fn open_notification_settings() {
