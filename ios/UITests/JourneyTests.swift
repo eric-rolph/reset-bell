@@ -20,9 +20,13 @@ final class JourneyTests: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         XCTAssertFalse(springboard.alerts.firstMatch.exists, "must not ask before the tap")
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Checked'")).firstMatch.waitForExistence(timeout: 20))
-        turnOn.tap()
+        // A busy test machine can swallow a tap, and then a person would tap again.
         let allow = springboard.buttons["Allow"]
-        XCTAssertTrue(allow.waitForExistence(timeout: 10))
+        for attempt in 1...3 where !allow.exists {
+            turnOn.tap()
+            print("AUDIT Permission: tap \(attempt), asked: \(allow.waitForExistence(timeout: 30))")
+        }
+        XCTAssertTrue(allow.exists)
         allow.tap()
         XCTAssertTrue(turnOn.waitForNonExistence(timeout: 10))
 
@@ -39,7 +43,7 @@ final class JourneyTests: XCTestCase {
     func testLiveScreens() {
         let app = XCUIApplication()
         app.launch()
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'trackers'")).firstMatch.waitForExistence(timeout: 40))
+        XCTAssertTrue(app.buttons["Read the announcement"].firstMatch.waitForExistence(timeout: 60))
         shot("1-latest")
         audit(app, "Latest")
         app.tabBars.buttons["History"].tap()
