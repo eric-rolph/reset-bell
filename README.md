@@ -44,7 +44,8 @@ cp -R "dist/Reset Bell.app" /Applications/
 open "/Applications/Reset Bell.app"
 ```
 
-macOS asks once whether Reset Bell may send notifications. Choose **Allow**.
+macOS asks once whether Reset Bell may send notifications. Choose **Allow**. Always start it from
+Finder, the Dock or `open`: macOS rejects notifications from an app started directly in a shell.
 
 If you are signed in to GitHub, you can also download a ready-made build from the latest
 [CI run](https://github.com/eric-rolph/reset-bell/actions/workflows/ci.yml). These builds are not
@@ -75,6 +76,12 @@ The app contacts nothing else, and sends no information beyond an ordinary web r
 reset-bell --check               print the latest resets and the state of each tracker
 reset-bell --test-notification   show a sample notification
 reset-bell --uninstall           remove settings, start at login and the Windows registration
+```
+
+On a Mac, use the menu to send a test notification, and run the other options like this:
+
+```sh
+"/Applications/Reset Bell.app/Contents/MacOS/reset-bell" --check
 ```
 
 If no notification appears, check that Do Not Disturb (Windows) or Focus (Mac) is off and that Reset

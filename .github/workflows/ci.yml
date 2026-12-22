@@ -51,19 +51,14 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - run: packaging/macos.sh
-      - name: Run the app for a moment
-        env:
-          RESET_BELL_DATA_DIR: ${{ runner.temp }}/reset-bell
-        run: |
-          "dist/Reset Bell.app/Contents/MacOS/reset-bell" --check
-          # Opened like a user would. Started directly, macOS rejects its notifications.
-          open --stderr "$PWD/app.log" --env RESET_BELL_DATA_DIR="$RESET_BELL_DATA_DIR" "dist/Reset Bell.app"
-          sleep 30
-          cat app.log
-          pkill -x reset-bell
-          ! grep "error=" app.log
-          jq -e '.initialized' "$RESET_BELL_DATA_DIR/state.json"
-          jq '.events | length' "$RESET_BELL_DATA_DIR/state.json"
+      - run: '"dist/Reset Bell.app/Contents/MacOS/reset-bell" --check'
+      - run: tests/mac/run.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: macos-screenshots
+          path: shots
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v7
         with:
           name: reset-bell-macos
