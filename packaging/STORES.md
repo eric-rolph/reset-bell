@@ -8,6 +8,14 @@ The app is free, without purchases, ads or accounts. Each store reviews it befor
 permits its use. All five offer public feeds, but only claude-resets.com states a license (CC BY 4.0
 for its own catalog). A short written yes from the others removes the likeliest reason for rejection.
 
+> Hello, I made Reset Bell, a free, open-source app that shows a notification when usage limits for
+> Claude Code, Codex or Antigravity are reset. It reads your public feed, names your site in every
+> item it takes from you, and links to you in its settings and README. It has no ads and no accounts.
+> The desktop app asks for the feed every 10 minutes and the phone apps less often, with the user
+> agent `reset-bell`. Are you happy for the app to use your feed, also in the app stores? If you
+> would prefer something different, such as fewer requests or other wording, I will change it.
+> https://github.com/eric-rolph/reset-bell
+
 **Vendor names** appear only where they say which product a reset is about. They are not in the app's
 name, icon, subtitle or keywords. Keep it that way.
 
@@ -20,6 +28,7 @@ name, icon, subtitle or keywords. Keep it that way.
 | Category | Developer Tools |
 | Price | Free |
 | Keywords (Apple) | usage,limit,reset,quota,alert,notification,developer,coding,assistant,menu bar,tracker |
+| Pictures | [`packaging/pictures`](pictures), and the `iphone-screenshots` and `android-screenshots` of a CI run |
 | Privacy policy | https://github.com/eric-rolph/reset-bell/blob/main/PRIVACY.md |
 | Support | https://github.com/eric-rolph/reset-bell/issues |
 
