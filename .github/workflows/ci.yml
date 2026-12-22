@@ -78,6 +78,7 @@ jobs:
       - run: cargo test --locked
       - run: packaging/macos.sh
       - run: '"dist/Reset Bell.app/Contents/MacOS/reset-bell" --check'
+      - run: sudo systemsetup -settimezone America/Denver
       - run: tests/mac/run.sh
       - uses: actions/upload-artifact@v7
         if: always()
@@ -99,6 +100,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: brew install xcodegen
       - run: ios/build.sh aarch64-apple-ios-sim
+      - run: sudo systemsetup -settimezone America/Denver
       - name: Test in the simulator
         timeout-minutes: 15
         run: |

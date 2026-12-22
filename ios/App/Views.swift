@@ -1,6 +1,11 @@
 import SwiftUI
 import UserNotifications
 
+extension Color {
+    /// For less important text. The system's own secondary color is hard to read when small.
+    static let quiet = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.7) : UIColor(white: 0, alpha: 0.62) })
+}
+
 struct RootView: View {
     var body: some View {
         TabView {
@@ -8,6 +13,7 @@ struct RootView: View {
             HistoryView().tabItem { Label("History", systemImage: "clock") }
             SettingsView().tabItem { Label("Settings", systemImage: "gearshape") }
         }
+        .tint(Color("AccentColor"))
     }
 }
 
@@ -25,7 +31,7 @@ struct LatestView: View {
                     ForEach(products, id: \.self) { product in
                         Section { ProductCard(product: product, now: timeline.date) }
                     }
-                    Section {} footer: { Text(status(timeline.date)) }
+                    Section {} footer: { Text(status(timeline.date)).foregroundStyle(Color.quiet) }
                 }
             }
             .navigationTitle("Reset Bell")
@@ -50,12 +56,12 @@ struct ProductCard: View {
         let mine = checker.events.filter { $0.provider == product }
         let latest = mine.first { $0.kind != .announced }
         VStack(alignment: .leading, spacing: 4) {
-            Text(product).font(.subheadline).foregroundStyle(.secondary)
+            Text(product).font(.subheadline).foregroundStyle(Color.quiet)
             if let latest {
                 Text(latest.date, format: .relative(presentation: .named))
                     .font(.title.weight(.semibold))
                 Text(latest.kind == .saved ? "Last reset, one to use when you like" : "Last reset")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(Color.quiet)
             } else {
                 Text("No reset on record").font(.title3)
             }
@@ -72,7 +78,7 @@ struct ProductCard: View {
                 Label {
                     VStack(alignment: .leading) {
                         Text("Saved reset: use it by \(until.formatted(date: .abbreviated, time: .shortened))")
-                        if let scope = saved.scope { Text("For \(scope)").font(.footnote).foregroundStyle(.secondary) }
+                        if let scope = saved.scope { Text("For \(scope)").font(.footnote).foregroundStyle(Color.quiet) }
                     }
                 } icon: { Image(systemName: "gift") }
             }
@@ -102,10 +108,10 @@ struct HistoryView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(event.headline).font(.headline)
                         Text(event.date.formatted(date: .abbreviated, time: .shortened))
-                            .font(.subheadline).foregroundStyle(.secondary)
+                            .font(.subheadline).foregroundStyle(Color.quiet)
                         if let scope = event.scope { Text("For \(scope)").font(.subheadline) }
                         if !event.text.isEmpty { Text(event.text).font(.subheadline).lineLimit(4) }
-                        Text("via \(event.source)").font(.caption).foregroundStyle(.secondary)
+                        Text("via \(event.source)").font(.caption).foregroundStyle(Color.quiet)
                     }
                 }
                 // Without this a link shows all of its text in the accent color.
@@ -145,6 +151,7 @@ struct SettingsView: View {
                     Toggle("Play a sound", isOn: $checker.settings.sound)
                 } footer: {
                     Text("iOS decides when apps may check in the background, usually a few times a day for apps you open regularly. A notification can therefore arrive hours after a reset. Opening the app always checks at once.")
+                        .foregroundStyle(Color.quiet)
                 }
                 Section {
                     ForEach(Core.sources, id: \.self) { source in
@@ -152,12 +159,14 @@ struct SettingsView: View {
                     }
                 } header: { Text("Where the news comes from") } footer: {
                     Text("Independent trackers do most of the work. Reset Bell is not affiliated with them, or with Anthropic, OpenAI or Google.")
+                        .foregroundStyle(Color.quiet)
                 }
                 Section {
                     Link("Privacy policy", destination: URL(string: "https://github.com/eric-rolph/reset-bell/blob/main/PRIVACY.md")!)
                     Link("Source code and help", destination: URL(string: "https://github.com/eric-rolph/reset-bell")!)
                 }
             }
+            .toggleStyle(SwitchToggleStyle(tint: .green))
             .navigationTitle("Settings")
         }
     }

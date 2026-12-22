@@ -31,8 +31,11 @@ final class CheckerTests: XCTestCase {
         XCTAssertEqual(second.events.count, 1, "loaded from disk")
         let message = await second.check(now: now)
         XCTAssertEqual(message?.title, "Claude Code: saved reset available")
-        XCTAssertTrue(message?.body.hasPrefix("For Claude Max plans. Use it by Dec 2") ?? false, message?.body ?? "")
-        XCTAssertTrue(message?.body.contains("Enjoy 🚀 “it”.") ?? false)
+        let local = DateFormatter()
+        local.locale = Locale(identifier: "en_US_POSIX")
+        local.dateFormat = "MMM d, h:mm a"
+        let until = local.string(from: Date(timeIntervalSince1970: 1_798_185_540))
+        XCTAssertEqual(message?.body, "For Claude Max plans. Use it by \(until). Enjoy 🚀 “it”.")
         XCTAssertTrue(second.events[0].usable(at: now))
         XCTAssertFalse(second.events[0].usable(at: now.addingTimeInterval(5 * 86400)))
 

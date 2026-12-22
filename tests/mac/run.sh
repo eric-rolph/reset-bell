@@ -44,6 +44,11 @@ echo "--- menu"
 menu | tee menu.txt
 grep -q "^\[ \] Start at login" menu.txt
 grep -q "5 trackers" menu.txt
+# Times are in the user's time zone, although the app cannot read much from inside the sandbox.
+newest=$(jq -r '[.events[] | select(.kind != "announced")] | max_by(.date) | .date' "$state")
+local_time=$(date -r "$(date -juf "%Y-%m-%dT%H:%M:%SZ" "$newest" +%s)" "+%b %-d, %-I:%M %p")
+echo "newest: $newest, here $local_time"
+grep -qF "$local_time" menu.txt
 for i in 1 2 3; do menu "Check now" > menu.txt; done
 sleep 6
 delivered restart.log 0

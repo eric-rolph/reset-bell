@@ -53,10 +53,11 @@ final class JourneyTests: XCTestCase {
         XCTAssertTrue(app.switches["Play a sound"].waitForExistence(timeout: 10))
         shot("3-settings")
         audit(app, "Settings")
-        app.tabBars.buttons["Latest"].tap()
+        app.terminate()
         XCUIDevice.shared.appearance = .dark
         defer { XCUIDevice.shared.appearance = .light }
-        sleep(2)
+        app.launch()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'just now'")).firstMatch.waitForExistence(timeout: 40))
         shot("4-dark")
     }
 
