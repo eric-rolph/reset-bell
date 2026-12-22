@@ -2,3 +2,11 @@
 /dist
 /ios/*.xcodeproj
 /ios/App/Info.plist
+/android/.gradle
+/android/build
+/android/app/build
+/android/app/src/main/jniLibs
+/android/*.apk
+/android/*.jks
+/android/shots
+/android/local.properties

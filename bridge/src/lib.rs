@@ -1,4 +1,7 @@
-//! Lets the iPhone app use the shared core. Text goes in and out as JSON.
+//! Lets the iPhone and Android apps use the shared core. Text goes in and out as JSON.
+
+#[cfg(target_os = "android")]
+mod android;
 
 use chrono::{DateTime, Utc};
 use reset_bell_core::feeds::{self, SOURCES};
@@ -102,6 +105,11 @@ fn process(input: &str) -> Result<String, String> {
     serde_json::to_string(&output).map_err(|e| e.to_string())
 }
 
+fn sources() -> String {
+    let urls: Vec<&str> = SOURCES.iter().map(|source| source.url).collect();
+    serde_json::to_string(&urls).unwrap_or_default()
+}
+
 fn to_c(text: String) -> *mut c_char {
     // JSON escapes null characters, so this cannot fail; an empty string is a safe answer anyway.
     CString::new(text).unwrap_or_default().into_raw()
@@ -110,8 +118,7 @@ fn to_c(text: String) -> *mut c_char {
 /// The feed addresses as a JSON array. Free the result with `reset_bell_free`.
 #[unsafe(no_mangle)]
 pub extern "C" fn reset_bell_sources() -> *mut c_char {
-    let urls: Vec<&str> = SOURCES.iter().map(|source| source.url).collect();
-    to_c(serde_json::to_string(&urls).unwrap_or_default())
+    to_c(sources())
 }
 
 /// Takes `Input` and gives `Output`, or null on failure. Free the result with `reset_bell_free`.

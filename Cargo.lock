@@ -1657,6 +1657,7 @@ name = "reset-bell-bridge"
 version = "1.0.0"
 dependencies = [
  "chrono",
+ "jni",
  "reset-bell-core",
  "serde",
  "serde_json",

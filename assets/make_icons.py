@@ -64,3 +64,8 @@ square.convert("RGB").save(appicon / "icon.png", optimize=True)
     newline="\n",
 )
 (appicon.parent / "Contents.json").write_text('{"info":{"author":"xcode","version":1}}\n', newline="\n")
+
+# Android cuts its icons to different shapes, which only leaves the middle for the bell.
+mipmap = HERE.parent / "android" / "app" / "src" / "main" / "res" / "mipmap-xxxhdpi"
+mipmap.mkdir(parents=True, exist_ok=True)
+bell("#ffb224", 0.42).resize((432, 432), Image.LANCZOS).save(mipmap / "ic_foreground.png", optimize=True)

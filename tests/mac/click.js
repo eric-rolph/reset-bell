@@ -21,8 +21,13 @@ const attempt = (get, otherwise) => {
 
 function menu(system, wanted) {
   const app = system.processes.whose({ bundleIdentifier: 'io.github.eric-rolph.reset-bell' })[0]
-  const icon = app.menuBars().flatMap(bar => bar.menuBarItems())[0]
-  if (!icon) throw new Error('no icon in the menu bar')
+  let icon
+  // macOS sometimes needs a moment to answer right after a menu has closed.
+  for (let i = 0; !icon && i < 10; i++) {
+    if (i) delay(0.5)
+    icon = attempt(() => app.menuBars().flatMap(bar => bar.menuBarItems())[0])
+  }
+  if (!icon) throw new Error(attempt(() => app.exists(), false) ? 'no icon in the menu bar' : 'the app is gone')
   click(icon)
   delay(1)
   const items = icon.menus[0].menuItems()
@@ -34,6 +39,7 @@ function menu(system, wanted) {
   if (found) click(found)
   else system.keyCode(53) // Escape
   if (wanted && !found) throw new Error(`no "${wanted}" in:\n${lines.join('\n')}`)
+  delay(0.5)
   return lines.join('\n')
 }
 

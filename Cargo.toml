@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "ios/bridge"]
+members = ["core", "bridge"]
 default-members = [".", "core"]
 
 [workspace.package]

@@ -1,0 +1,136 @@
+package io.github.ericrolph.resetbell
+
+import android.util.AtomicFile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** Downloads the feeds, keeps the history and passes on what is worth a notification. */
+class Checker(
+    file: File,
+    private val download: suspend (String) -> String? = ::downloadFeed,
+    private val notify: (Message) -> Unit,
+) {
+    data class State(
+        val events: List<Event> = emptyList(),
+        val lastCheck: Long? = null,
+        val working: Int = 0,
+        val failed: Boolean = false,
+        val settings: Settings = Settings(),
+    )
+
+    private val file = AtomicFile(file)
+    private val running = Mutex()
+    private var core: String? = null
+    private var events = JSONArray()
+    private val current = MutableStateFlow(load())
+    val state: StateFlow<State> = current
+
+    /** Returns the notification it passed on, if any. */
+    suspend fun check(now: Long = System.currentTimeMillis()): Message? {
+        if (!running.tryLock()) return null
+        try {
+            val bodies = coroutineScope { Core.feeds.map { async { download(it) } }.awaitAll() }
+            val output = withContext(Dispatchers.Default) { Core.check(core, current.value.settings, bodies, now) }
+            if (output == null || output.working == 0) {
+                current.update { it.copy(failed = true) }
+                return null
+            }
+            core = output.state
+            events = output.events
+            current.update {
+                it.copy(events = Core.events(events), lastCheck = now, working = output.working, failed = false)
+            }
+            withContext(Dispatchers.IO) { save() }
+            output.message?.let(notify)
+            return output.message
+        } finally {
+            running.unlock()
+        }
+    }
+
+    fun change(settings: Settings) {
+        current.update { it.copy(settings = settings) }
+        save()
+    }
+
+    private fun load(): State {
+        // Damaged data only costs the history, which the next check restores.
+        return try {
+            val json = JSONObject(file.readFully().decodeToString())
+            val loaded = json.getJSONArray("events")
+            val state = State(
+                Core.events(loaded),
+                if (json.isNull("last_check")) null else json.getLong("last_check"),
+                json.getInt("working"),
+                settings = Settings.from(json.getJSONObject("settings")),
+            )
+            core = if (json.isNull("core")) null else json.getString("core")
+            events = loaded
+            state
+        } catch (_: Exception) {
+            State()
+        }
+    }
+
+    @Synchronized
+    private fun save() {
+        val state = current.value
+        val json = JSONObject()
+            .put("core", core ?: JSONObject.NULL)
+            .put("events", events)
+            .put("last_check", state.lastCheck ?: JSONObject.NULL)
+            .put("working", state.working)
+            .put("settings", state.settings.toJson())
+        try {
+            val stream = file.startWrite()
+            stream.write(json.toString().encodeToByteArray())
+            file.finishWrite(stream)
+        } catch (_: IOException) {
+            // A full disk must not stop the notifications.
+        }
+    }
+}
+
+private const val MAX_BYTES = 2 * 1024 * 1024
+private const val MAX_MILLISECONDS = 30_000L
+
+private suspend fun downloadFeed(address: String): String? = withContext(Dispatchers.IO) {
+    val start = System.nanoTime()
+    val connection = URL(address).openConnection() as HttpURLConnection
+    try {
+        connection.connectTimeout = 15_000
+        connection.readTimeout = 15_000
+        connection.setRequestProperty("User-Agent", "reset-bell-android/1.0")
+        if (connection.responseCode != 200) return@withContext null
+        val bytes = ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        connection.inputStream.use { input ->
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                bytes.write(buffer, 0, count)
+                val milliseconds = (System.nanoTime() - start) / 1_000_000
+                if (bytes.size() > MAX_BYTES || milliseconds > MAX_MILLISECONDS) return@withContext null
+            }
+        }
+        bytes.toByteArray().decodeToString()
+    } catch (_: IOException) {
+        null
+    } finally {
+        connection.disconnect()
+    }
+}

@@ -3,7 +3,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AnyThread, define_class, msg_send};
 use objc2_app_kit::NSWorkspace;
-use objc2_foundation::{NSBundle, NSError, NSString, NSURL};
+use objc2_foundation::{NSBundle, NSDictionary, NSError, NSString, NSURL};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification,
@@ -25,6 +25,9 @@ type Result<T> = std::result::Result<T, String>;
 static WAITING: Mutex<Option<Vec<Toast>>> = Mutex::new(None);
 /// Notifications passed to `show` that macOS has not dealt with yet.
 static UNFINISHED: AtomicUsize = AtomicUsize::new(0);
+
+/// Where a notification keeps the address of its announcement.
+const URL_KEY: &str = "url";
 
 pub fn data_dir() -> Option<PathBuf> {
     home().map(|home| home.join("Library/Application Support/Reset Bell"))
@@ -63,7 +66,7 @@ define_class!(
                 | UNNotificationPresentationOptions::Sound,));
         }
 
-        /// The announcement's address travels in the notification's target identifier.
+        /// Opens the announcement.
         #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
         fn did_receive(
             &self,
@@ -71,12 +74,12 @@ define_class!(
             response: &UNNotificationResponse,
             done: &DynBlock<dyn Fn()>,
         ) {
-            let url = response.notification().request().content().targetContentIdentifier();
-            eprintln!("notification clicked: {:?} {url:?}", response.actionIdentifier());
-            if let Some(url) =
-                url.map(|url| url.to_string()).filter(|url| url.starts_with("https://"))
-            {
-                eprintln!("opening {url}");
+            let info = response.notification().request().content().userInfo();
+            let url = info.objectForKey(&NSString::from_str(URL_KEY));
+            let url =
+                url.and_then(|url| url.downcast::<NSString>().ok()).map(|url| url.to_string());
+            eprintln!("notification clicked: {url:?}");
+            if let Some(url) = url.filter(|url| url.starts_with("https://")) {
                 open_url(&url);
             }
             done.call(());
@@ -173,7 +176,12 @@ fn deliver(toast: &Toast) {
         content.setSound(Some(&UNNotificationSound::defaultSound()));
     }
     if let Some(url) = &toast.url {
-        content.setTargetContentIdentifier(Some(&NSString::from_str(url)));
+        let info = NSDictionary::from_slices(
+            &[&*NSString::from_str(URL_KEY)],
+            &[&*NSString::from_str(url)],
+        );
+        // SAFETY: the keys and values are strings, which macOS can store.
+        unsafe { content.setUserInfo(info.cast_unchecked()) };
     }
     let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
         &NSString::from_str(toast.tag),

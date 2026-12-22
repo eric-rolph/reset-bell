@@ -3,6 +3,7 @@
 # starts it at login. For throwaway CI machines only: it changes settings and moves the mouse.
 set -eu
 cd "$(dirname "$0")/../.."
+trap 'if [ $? -ne 0 ]; then screencapture -x shots/failed.png; pgrep -lx reset-bell; tail -n 20 ./*.log; ls "$HOME/Library/Logs/DiagnosticReports"; fi' EXIT
 app="/Applications/Reset Bell.app"
 container="$HOME/Library/Containers/io.github.eric-rolph.reset-bell/Data"
 state="$container/Library/Application Support/Reset Bell/state.json"
@@ -54,7 +55,7 @@ sleep 6
 screencapture -x shots/clicked.png
 delivered restart.log 1
 cat restart.log
-grep "opening https://github.com/eric-rolph/reset-bell" restart.log
+grep 'clicked: Some("https://github.com/eric-rolph/reset-bell")' restart.log
 pgrep -x Safari
 pkill -x Safari
 
