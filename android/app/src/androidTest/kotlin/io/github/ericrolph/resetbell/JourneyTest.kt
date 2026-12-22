@@ -1,5 +1,6 @@
 package io.github.ericrolph.resetbell
 
+import android.app.NotificationManager
 import android.content.Intent
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -13,11 +14,13 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
 import kotlinx.coroutines.runBlocking
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 import org.junit.runner.RunWith
 import java.io.File
 import java.text.SimpleDateFormat
@@ -35,16 +38,18 @@ class JourneyTest {
     private val app = context.applicationContext as ResetBellApp
     private val real = app.checker
 
-    @After fun cleanUp() {
-        app.checker = real
-        device.pressHome()
+    @get:Rule val watcher = object : TestWatcher() {
+        override fun failed(e: Throwable, description: Description) = shot("failed-${description.methodName}")
+
+        override fun finished(description: Description) {
+            app.checker = real
+            device.pressHome()
+        }
     }
 
     private fun text(contains: String): UiObject2 =
-        device.wait(Until.findObject(By.textContains(contains)), 20_000) ?: run {
-            shot("failed")
-            throw AssertionError("\"$contains\" is not on the screen")
-        }
+        device.wait(Until.findObject(By.textContains(contains)), 20_000)
+            ?: throw AssertionError("\"$contains\" is not on the screen")
 
     private fun tab(name: String) = text(name).also { device.wait(Until.findObjects(By.text(name)), 1000).last().click() }
 
@@ -90,9 +95,11 @@ class JourneyTest {
         fun background() = runBlocking { TestListenableWorkerBuilder<CheckWorker>(app).build().doWork() }
         assertEquals(ListenableWorker.Result.success(), background())
         background() // finds nothing new
+        val shown = context.getSystemService(NotificationManager::class.java).activeNotifications
+        assertEquals(listOf("Codex limits reset"), shown.map { it.notification.extras.getString("android.title") })
         device.openNotification()
         text("Codex limits reset")
-        assertEquals(1, device.findObjects(By.text("Codex limits reset")).size)
+        Thread.sleep(1000) // the shade slides open
         shot("0-notification")
         text("Codex limits reset").click()
         assertTrue("opens the browser", device.wait(Until.hasObject(By.pkg(Pattern.compile(".*(chrome|browser|webview|resolver|android$).*"))), 10_000))

@@ -13,8 +13,8 @@ adb logcat -c || true
 adb install -r apks/debug.apk
 adb install -r apks/test.apk
 adb shell am instrument -w $app.test/androidx.test.runner.AndroidJUnitRunner | tee tests.log | head -c 6000
-for name in 0-notification 1-latest 2-history 3-settings 4-dark 5-large-text failed; do
-  adb pull /data/local/tmp/$name.png shots/ >/dev/null 2>&1 || true
+for picture in $(adb shell ls /data/local/tmp | tr -d '\r' | grep '\.png$'); do
+  adb pull "/data/local/tmp/$picture" shots/ >/dev/null
 done
 if ! grep -q "^OK (" tests.log; then
   adb logcat -d | grep -E "AndroidRuntime|TestRunner|ResetBell" | tail -40
