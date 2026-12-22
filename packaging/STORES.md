@@ -67,6 +67,8 @@ notification can arrive hours after a reset. Opening the app checks at once."
    system tray, which packaged apps can only do with full trust."
 
 CI runs Microsoft's certification kit on every change, see `store-certification`.
+It passes. One optional test, "Blocked executables", lists `ShellExecuteW`, which opens the
+announcement in the browser. It concerns Windows in S mode and does not block a submission.
 
 ## Apple: Mac and iPhone
 
