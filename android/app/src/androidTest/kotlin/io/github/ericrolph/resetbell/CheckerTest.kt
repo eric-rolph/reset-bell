@@ -17,6 +17,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class CheckerTest {
@@ -79,20 +80,20 @@ class CheckerTest {
     }
 
     @Test fun twoChecksAtOnceAreOne() = runBlocking {
-        var downloads = 0
-        val checker = Checker(file, { downloads++; delay(200); old }) { sent += it }
+        val downloads = AtomicInteger()
+        val checker = Checker(file, { downloads.incrementAndGet(); delay(200); old }) { sent += it }
         listOf(async { checker.check(now) }, async { checker.check(now) }).forEach { it.await() }
-        assertEquals(5, downloads)
+        assertEquals(5, downloads.get())
     }
 
     @Test fun comingBackSoonDoesNotCheckAgain() = runBlocking {
-        var downloads = 0
-        val checker = Checker(file, { downloads++; old }) { sent += it }
+        val downloads = AtomicInteger()
+        val checker = Checker(file, { downloads.incrementAndGet(); old }) { sent += it }
         checker.checkIfDue(now)
         checker.checkIfDue(now + 59_000)
-        assertEquals("one check", 5, downloads)
+        assertEquals("one check", 5, downloads.get())
         checker.checkIfDue(now + 61_000)
-        assertEquals(10, downloads)
+        assertEquals(10, downloads.get())
     }
 
     @Test fun aSilentTrackerDoesNotHoldUpTheOthers() = runBlocking {
