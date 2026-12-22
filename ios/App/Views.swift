@@ -6,6 +6,17 @@ extension Color {
     static let quiet = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.7) : UIColor(white: 0, alpha: 0.62) })
 }
 
+extension Date {
+    /// Beyond a few days a date, because iOS counts weeks by the calendar: "2 weeks ago" can be 8 days.
+    func ago(at now: Date = .now) -> String {
+        let past = now.timeIntervalSince(self)
+        if past < 60 { return "just now" }
+        if past < 6 * 86400 { return formatted(.relative(presentation: .named)) }
+        let day = Date.FormatStyle.dateTime.month(.wide).day()
+        return formatted(Calendar.current.isDate(self, equalTo: now, toGranularity: .year) ? day : day.year())
+    }
+}
+
 struct RootView: View {
     var body: some View {
         TabView {
@@ -42,8 +53,7 @@ struct LatestView: View {
     private func status(_ now: Date) -> String {
         if checker.failed { return "No tracker could be reached. Pull down to try again." }
         guard let last = checker.lastCheck else { return "Checking…" }
-        let when = now.timeIntervalSince(last) < 60 ? "just now" : last.formatted(.relative(presentation: .named))
-        return "Checked \(when) with \(checker.working) of \(Core.sources.count) trackers. Pull down to check again."
+        return "Checked \(last.ago(at: now)) with \(checker.working) of \(Core.sources.count) trackers. Pull down to check again."
     }
 }
 
@@ -58,8 +68,7 @@ struct ProductCard: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(product).font(.subheadline).foregroundStyle(Color.quiet)
             if let latest {
-                Text(latest.date, format: .relative(presentation: .named))
-                    .font(.title.weight(.semibold))
+                Text(latest.date.ago(at: now)).font(.title.weight(.semibold))
                 Text(latest.kind == .saved ? "Last reset, one to use when you like" : "Last reset")
                     .font(.footnote).foregroundStyle(Color.quiet)
             } else {

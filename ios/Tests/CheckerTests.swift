@@ -123,6 +123,20 @@ final class CheckerTests: XCTestCase {
         XCTAssertEqual(Checker(file: file) { _ in nil }.events.count, 1, "saved again")
     }
 
+    func testTimesInWords() {
+        let now = Date.now
+        func ago(_ days: Double) -> String { now.addingTimeInterval(-days * 86400).ago(at: now) }
+        XCTAssertEqual(ago(0), "just now")
+        XCTAssertEqual(ago(-0.005), "just now", "a tracker's clock may be ahead")
+        XCTAssertEqual(ago(0.125), "3 hours ago")
+        XCTAssertEqual(ago(3), "3 days ago")
+        for days in 6...40 {
+            let text = ago(Double(days))
+            XCTAssertFalse(text.contains("ago") || text.contains("last"), "\(days) days: \(text)")
+        }
+        XCTAssertTrue(ago(400).contains(", 20"), "with the year: \(ago(400))")
+    }
+
     func testDamagedFileStartsOver() throws {
         try Data("{ half".utf8).write(to: file)
         XCTAssertTrue(Checker(file: file) { _ in nil }.events.isEmpty)
