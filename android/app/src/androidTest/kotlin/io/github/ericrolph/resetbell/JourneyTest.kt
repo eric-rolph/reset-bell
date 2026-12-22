@@ -91,9 +91,16 @@ class JourneyTest {
             assertFalse(Notifier.enabled(context))
             assertFalse("must not ask before the tap", device.hasObject(By.text("Allow")))
             text("Turn on notifications").click()
-            device.wait(Until.findObject(By.text("Allow")), 10_000).click()
-            // While the dialog closes, the button behind it cannot be seen either.
-            for (i in 1..100) if (!Notifier.enabled(context)) Thread.sleep(100)
+            assertTrue("asks", device.wait(Until.hasObject(By.text("Allow")), 20_000))
+            for (attempt in 1..10) {
+                if (Notifier.enabled(context)) break
+                try {
+                    device.findObject(By.text("Allow"))?.click()
+                } catch (_: StaleObjectException) {
+                    // The dialog was moving. It also ignores taps while it slides in.
+                }
+                Thread.sleep(1500)
+            }
             text("5 days ago")
             assertTrue(device.wait(Until.gone(By.text("Turn on notifications")), 5000))
         }

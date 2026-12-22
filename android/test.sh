@@ -9,6 +9,7 @@ adb root || true # so that the time zone can be set
 adb wait-for-device
 adb shell setprop persist.sys.timezone America/Denver || true
 adb shell settings put global hidden_api_policy 1 || true
+adb shell settings put global hide_error_dialogs 1 || true # "System UI isn't responding" would cover the app
 adb logcat -c || true
 adb install -r apks/debug.apk
 adb install -r apks/test.apk
