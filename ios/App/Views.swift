@@ -83,7 +83,9 @@ struct ProductCard: View {
                 } icon: { Image(systemName: "gift") }
             }
         }
-        if let latest { EventLink(event: latest) { Label("Read the announcement", systemImage: "arrow.up.right") } }
+        if let link = latest?.link {
+            Link(destination: link) { Label("Read the announcement", systemImage: "arrow.up.right") }
+        }
     }
 }
 
@@ -204,7 +206,8 @@ struct NotificationPrompt: View {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                     }
                 } footer: {
-                    Text("It is off, so Reset Bell can only notify you while it is open.").foregroundStyle(Color.quiet)
+                    Text("It is off, so Reset Bell can only notify you while it is open. If the switch is gray, first turn it on in Settings > General > Background App Refresh.")
+                        .foregroundStyle(Color.quiet)
                 }
             default: EmptyView()
             }

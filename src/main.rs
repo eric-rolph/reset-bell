@@ -7,6 +7,7 @@ mod store;
 
 use reset_bell_core::messages;
 use reset_bell_core::model::{Provider, State};
+use std::io::Write;
 use std::{fs, path::PathBuf, process::ExitCode};
 
 const HELP: &str = "\
@@ -41,7 +42,9 @@ fn main() -> ExitCode {
         }),
         Some("--uninstall") => uninstall(),
         Some("--licenses") => {
-            println!("{}", include_str!("../THIRD-PARTY-LICENSES.txt"));
+            let text = include_str!("../THIRD-PARTY-LICENSES.txt");
+            // Not an error: a reader such as `more` may quit before the end.
+            let _ = std::io::stdout().write_all(text.as_bytes());
             Ok(())
         }
         Some("--version") => {

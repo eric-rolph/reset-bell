@@ -8,6 +8,8 @@ import sys
 import threading
 
 asked = set()
+# Announcements may contain emoji, which Windows cannot print by default.
+sys.stdout.reconfigure(encoding="utf-8")
 
 
 def serve(client):
@@ -62,4 +64,6 @@ finally:
     set_proxy(None)
 print(output.stdout, output.stderr)
 print("read through the proxy:", sorted(asked))
-sys.exit(output.returncode or len(asked) != 5)
+# Other programs on the machine may use the proxy too.
+trackers = {"quotareset.dev", "antireset.au", "allresets.com", "si-reset.com", "claude-resets.com"}
+sys.exit(output.returncode or not trackers <= set(asked))

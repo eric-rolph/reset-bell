@@ -10,7 +10,7 @@ use windows::{
         System::Console::{ATTACH_PARENT_PROCESS, AttachConsole},
         UI::{
             Shell::ShellExecuteW,
-            WindowsAndMessaging::{MB_ICONERROR, MessageBoxW, SW_SHOWNORMAL},
+            WindowsAndMessaging::{MB_ICONINFORMATION, MessageBoxW, SW_SHOWNORMAL},
         },
     },
     core::{HSTRING, w},
@@ -97,24 +97,23 @@ fn notifier() -> Result<ToastNotifier> {
     .map_err(text)
 }
 
-/// Whether the user turned them off, for this app or for all. Windows does not know the setting before
-/// an app's first notification.
+/// Whether they are turned off for this app or for all, by the user or an administrator. Windows does
+/// not know the setting before an app's first notification.
 pub fn notifications_off() -> bool {
-    matches!(
-        notifier().map(|notifier| notifier.Setting()),
-        Ok(Ok(NotificationSetting::DisabledForApplication | NotificationSetting::DisabledForUser))
-    )
+    notifier()
+        .and_then(|notifier| notifier.Setting().map_err(text))
+        .is_ok_and(|setting| setting != NotificationSetting::Enabled)
 }
 
 pub fn open_notification_settings() {
     open_url("ms-settings:notifications");
 }
 
-/// For an error that keeps the app from starting. Without a console, nothing else would show it.
+/// For what must be said when no notification can be shown.
 pub fn alert(message: &str) {
     let message = HSTRING::from(message);
     // SAFETY: both strings are null terminated and outlive the call.
-    unsafe { MessageBoxW(None, &message, w!("Reset Bell"), MB_ICONERROR) };
+    unsafe { MessageBoxW(None, &message, w!("Reset Bell"), MB_ICONINFORMATION) };
 }
 
 /// The proxy from Windows Settings.
@@ -175,7 +174,8 @@ fn escape(value: &str) -> String {
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
-            // Control characters are not allowed in XML, even escaped.
+            '\n' => out.push('\n'),
+            // Other control characters are not allowed in XML, even escaped.
             c if c.is_control() => out.push(' '),
             c => out.push(c),
         }
@@ -273,7 +273,7 @@ mod tests {
     fn toast_text_cannot_break_out_of_the_xml() {
         let toast = Toast {
             title: "a <b> & \"c\"".into(),
-            body: "</text><action/>\u{0}\u{b}".into(),
+            body: "</text><action/>\u{0}\u{b}\nnext line".into(),
             footer: "🚀".into(),
             url: Some("https://example.com/?a=1&b=2".into()),
             tag: "t",
@@ -286,7 +286,7 @@ mod tests {
             .filter(|n| n.has_tag_name("text"))
             .map(|n| n.text().unwrap())
             .collect();
-        assert_eq!(texts, ["a <b> & \"c\"", "</text><action/>  ", "🚀"]);
+        assert_eq!(texts, ["a <b> & \"c\"", "</text><action/>  \nnext line", "🚀"]);
         assert_eq!(doc.root_element().attribute("launch"), Some("https://example.com/?a=1&b=2"));
         assert_eq!(doc.descendants().filter(|n| n.has_tag_name("action")).count(), 1);
         XmlDocument::new().unwrap().LoadXml(&HSTRING::from(xml)).unwrap();

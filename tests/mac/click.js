@@ -56,13 +56,15 @@ function banner(system, wanted, picture) {
     return own.some(text => text.includes(wanted)) ? element : undefined
   }
   const center = system.processes.whose({ bundleIdentifier: 'com.apple.notificationcenterui' })[0]
+  // The desktop's widgets belong to the same program. Searching them can take longer than a banner stays.
+  const banners = () => attempt(() => center.windows(), []).filter(w => attempt(() => w.name()) === 'Notification Center')
   const shell = Application.currentApplication()
   shell.includeStandardAdditions = true
   const start = Date.now()
   const seconds = () => ((Date.now() - start) / 1000).toFixed(1)
   while (Date.now() - start < 15000) {
     texts = []
-    const found = attempt(() => center.windows(), []).map(search).find(element => element)
+    const found = banners().map(search).find(element => element)
     const foundAfter = seconds()
     // A banner slides in and leaves again after five seconds. Searching takes a good part of that, so
     // from here on only its place is read. If that fails, the banners have moved: search again.

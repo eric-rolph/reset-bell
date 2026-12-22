@@ -62,6 +62,9 @@ pub struct Event {
     #[serde(default)]
     pub scope: Option<String>,
     pub usable_until: Option<DateTime<Utc>>,
+    /// First reported as a normal reset, and only later as one to save.
+    #[serde(default)]
+    pub corrected: bool,
     /// Host name of the tracker that reported it.
     pub source: String,
 }
@@ -148,7 +151,7 @@ impl State {
         // first, so that a later confirmation does not count as the time of the reset and hide the next
         // one. Within an hour the order stays as it is: the preferred source first.
         incoming.sort_by_key(|event| (!event.landed(), event.date.timestamp().div_euclid(3600)));
-        let mut fresh = Vec::new();
+        let mut added = Vec::new();
         for event in incoming {
             if event.date > now + CLOCK_SKEW {
                 continue;
@@ -156,21 +159,26 @@ impl State {
             match self.events.iter_mut().find(|known| describes_same_reset(known, &event)) {
                 Some(known) => {
                     // Another tracker may say more clearly that this post is about a reset to save.
-                    if known.landed()
+                    if known.kind == Kind::Reset
                         && event.kind == Kind::Saved
                         && event.usable_until.is_some()
                         && same_link(known, &event)
                     {
                         known.kind = Kind::Saved;
+                        known.corrected = true;
                     }
-                    known.usable_until = known.usable_until.or(event.usable_until);
+                    if known.kind == Kind::Saved {
+                        known.usable_until = known.usable_until.or(event.usable_until);
+                    }
                 }
                 None => {
-                    self.events.push(event.clone());
-                    fresh.push(event);
+                    added.push(self.events.len());
+                    self.events.push(event);
                 }
             }
         }
+        // Copied only now, with everything that the other trackers added.
+        let mut fresh: Vec<Event> = added.into_iter().map(|i| self.events[i].clone()).collect();
         self.events.sort_by_key(|event| std::cmp::Reverse(event.date));
         self.events.truncate(MAX_EVENTS);
 
@@ -207,7 +215,9 @@ fn describes_same_reset(known: &Event, new: &Event) -> bool {
     let same_link = same_link(known, new) && apart <= SAME_LINK_WINDOW;
     match (known.landed(), new.landed()) {
         (true, true) | (false, false) => {
-            let window = if known.kind == new.kind { SAME_RESET_WINDOW } else { OTHER_KIND_WINDOW };
+            // Trackers may also list the confirmation of a corrected one as a normal reset.
+            let same_kind = known.kind == new.kind || known.corrected;
+            let window = if same_kind { SAME_RESET_WINDOW } else { OTHER_KIND_WINDOW };
             same_link || apart <= window
         }
         // The promised reset has already landed, so the promise is no longer news.
@@ -250,6 +260,7 @@ mod tests {
             text: String::new(),
             scope: None,
             usable_until: None,
+            corrected: false,
             source: "test".into(),
         }
     }
@@ -364,6 +375,37 @@ mod tests {
         state.absorb(vec![normal], at(NOW));
         state.absorb(vec![exact], at(NOW));
         assert_eq!(state.events[0].kind, Reset);
+    }
+
+    /// The times are those of two real posts, listed as a normal and later as a saved reset.
+    #[test]
+    fn a_correction_does_not_make_the_confirmation_news() {
+        let mut state = running();
+        let vague = event(Codex, Reset, "2026-10-07T19:19:00Z", "https://x.com/a/status/1");
+        let done = event(Codex, Reset, "2026-10-08T03:44:00Z", "https://x.com/a/status/2");
+        let mut exact = Event { kind: Saved, ..vague.clone() };
+        exact.usable_until = Some(at("2026-11-07T19:00:00Z"));
+        assert_eq!(state.absorb(vec![vague], at("2026-10-07T19:30:00Z")).len(), 1);
+        assert!(state.absorb(vec![done.clone()], at("2026-10-08T03:50:00Z")).is_empty());
+        assert!(state.absorb(vec![exact], at("2026-10-08T04:00:00Z")).is_empty());
+        assert!(state.absorb(vec![done], at("2026-10-08T05:00:00Z")).is_empty());
+    }
+
+    #[test]
+    fn a_notification_says_what_all_trackers_know() {
+        // Dated in different hours, so the less exact report comes first.
+        let vague = event(Claude, Reset, "2026-12-14T18:59:00Z", "https://x.com/a/status/1");
+        let mut exact = event(Claude, Saved, "2026-12-14T19:00:00Z", "https://x.com/a/status/1");
+        exact.usable_until = Some(at("2026-12-25T07:59:00Z"));
+        let new = running().absorb(vec![vague, exact.clone()], at(NOW));
+        assert_eq!(new.len(), 1, "days old, but there is still time to use it");
+        assert_eq!((new[0].kind, new[0].usable_until), (Saved, exact.usable_until));
+
+        // The deadline of another post does not belong to a normal reset.
+        let normal = event(Claude, Reset, "2026-12-19T16:00:00Z", "https://x.com/a/status/2");
+        exact.date = at("2026-12-19T19:00:00Z");
+        let new = running().absorb(vec![normal, exact], at(NOW));
+        assert_eq!((new[0].kind, new[0].usable_until), (Reset, None));
     }
 
     #[test]

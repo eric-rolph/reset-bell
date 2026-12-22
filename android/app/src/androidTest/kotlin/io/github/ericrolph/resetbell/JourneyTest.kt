@@ -8,6 +8,7 @@ import android.os.LocaleList
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
@@ -100,7 +101,9 @@ class JourneyTest {
         fun background() = runBlocking { TestListenableWorkerBuilder<CheckWorker>(app).build().doWork() }
         assertEquals(ListenableWorker.Result.success(), background())
         background() // finds nothing new
-        val shown = context.getSystemService(NotificationManager::class.java).activeNotifications
+        val manager = context.getSystemService(NotificationManager::class.java)
+        for (i in 1..100) if (manager.activeNotifications.isEmpty()) Thread.sleep(100) // it takes Android a moment
+        val shown = manager.activeNotifications
         assertEquals(listOf("Codex limits reset"), shown.map { it.notification.extras.getString("android.title") })
         device.openNotification()
         text("Codex limits reset")
@@ -119,22 +122,30 @@ class JourneyTest {
         fun switch(on: Boolean) {
             tab("Settings")
             text("Sound and appearance").click()
-            device.wait(Until.findObject(By.checkable(true).checked(!on)), 10_000).click()
-            assertTrue(device.wait(Until.hasObject(By.checkable(true).checked(on)), 5000))
+            // The first switch on that page is for all notifications. The app's own page has switches too.
+            val first = By.pkg("com.android.settings").checkable(true).checked(!on)
+            for (attempt in 1..3) {
+                try {
+                    device.wait(Until.findObject(first), 10_000)?.click()
+                } catch (_: StaleObjectException) {
+                    // The page was still sliding in.
+                }
+                for (i in 1..50) if (Notifier.enabled(context) != on) Thread.sleep(100)
+                if (Notifier.enabled(context) == on) break
+            }
             shot("channel-${if (on) "on" else "off"}")
+            assertEquals(on, Notifier.enabled(context))
             open()
         }
         open()
         text("of 5 trackers")
         assertTrue(Notifier.enabled(context))
         switch(false)
-        assertFalse(Notifier.enabled(context))
         text("Allow notifications in Settings").click()
         assertTrue(device.wait(Until.hasObject(By.pkg("com.android.settings")), 10_000))
         shot("allow-in-settings")
         open()
         switch(true)
-        assertTrue(Notifier.enabled(context))
         text("of 5 trackers")
         assertFalse(device.hasObject(By.text("Allow notifications in Settings")))
     }

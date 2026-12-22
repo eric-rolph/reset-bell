@@ -50,6 +50,8 @@ final class Checker {
         defer { loading = false }
         guard let data = try? Data(contentsOf: file) else {
             locked = FileManager.default.fileExists(atPath: file.path) && !unlocked()
+            // Then it is broken. A new file would inherit what makes this one unreadable.
+            if !locked { try? FileManager.default.removeItem(at: file) }
             return
         }
         locked = false

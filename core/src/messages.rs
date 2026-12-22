@@ -143,6 +143,7 @@ mod tests {
             text: "Enjoy.".into(),
             scope: None,
             usable_until: None,
+            corrected: false,
             source: "tracker.example".into(),
         }
     }

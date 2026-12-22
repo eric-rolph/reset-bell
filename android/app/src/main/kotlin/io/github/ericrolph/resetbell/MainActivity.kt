@@ -237,7 +237,7 @@ private fun ProductCard(product: String, events: List<Event>, now: Long) = Panel
     if (saved?.usableUntil != null) {
         LinkRow("Saved reset: use it by ${context.dateTime(saved.usableUntil)}", saved.scope?.let { "For $it" }, saved.url)
     }
-    if (latest != null) LinkRow("Read the announcement", null, latest.url)
+    if (latest?.url != null) LinkRow("Read the announcement", null, latest.url)
 }
 
 @Composable
@@ -254,7 +254,8 @@ private fun LinkRow(text: String, detail: String?, enabled: Boolean = true, clic
             .heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(text, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyLarge)
+        val color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+        Text(text, color = color, style = MaterialTheme.typography.bodyLarge)
         if (detail != null) {
             Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }

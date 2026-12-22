@@ -54,7 +54,7 @@ On Windows and Mac, replace "See the history of past resets" with "See the lates
 product in the menu". For iPhone, add: "iOS decides when apps may check in the background, so a
 notification can arrive hours after a reset. Opening the app checks at once." For Android, add: "Android
 decides how often apps may check in the background. If you rarely open the app, a notification can arrive
-up to a day after a reset. A setting in the app helps with that."
+up to a day after a reset. On Android 12 or later, a setting in the app helps with that."
 
 **Notes for the reviewer**
 

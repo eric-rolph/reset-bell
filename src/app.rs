@@ -29,6 +29,13 @@ const OUTAGE_CHECKS: u32 = 12;
 const NOTICE_EVERY: Duration = Duration::from_secs(10);
 const PRIVACY_POLICY: &str = "https://github.com/eric-rolph/reset-bell/blob/main/PRIVACY.md";
 
+/// To the thread that checks the trackers.
+enum Request {
+    Check,
+    /// Notice when the user allows notifications.
+    Watch,
+}
+
 enum Message {
     Menu(String),
     Checked(Vec<SourceResult>),
@@ -45,8 +52,13 @@ pub fn run(dir: PathBuf, from_notification: bool) -> Result<(), String> {
         Some(file) => file,
         None if from_notification => return Ok(()),
         None => {
-            let hint = "Look for the bell in the system tray or menu bar.".into();
-            platform::show(problem("Reset Bell is already running", hint))?;
+            let (title, hint) = (
+                "Reset Bell is already running",
+                "Look for the bell in the system tray or menu bar.",
+            );
+            if platform::show(problem(title, hint.into())).is_err() {
+                platform::alert(&format!("{title}. {hint}"));
+            }
             return platform::finish();
         }
     };
@@ -63,7 +75,7 @@ pub fn run(dir: PathBuf, from_notification: bool) -> Result<(), String> {
     MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
         let _ = proxy.send_event(Message::Menu(event.id.0));
     })));
-    let (check_now, requests) = mpsc::channel();
+    let (request, requests) = mpsc::channel();
     let proxy = event_loop.create_proxy();
     std::thread::spawn(move || check_regularly(proxy, requests));
 
@@ -105,15 +117,19 @@ pub fn run(dir: PathBuf, from_notification: bool) -> Result<(), String> {
                     "quit" => *control_flow = ControlFlow::Exit,
                     "check" => {
                         tray.status.set_text("Checking…");
-                        let _ = check_now.send(());
+                        let _ = request.send(Request::Check);
                     }
-                    // Nothing would appear, so show where to change that.
-                    "test" if platform::notifications_off() => {
-                        status.notifications_off = true;
+                    "test" => {
+                        status.notifications_off = platform::notifications_off();
                         tray.refresh(&state, &status);
-                        platform::open_notification_settings();
+                        // Nothing would appear, so show where to change that.
+                        if status.notifications_off {
+                            let _ = request.send(Request::Watch);
+                            platform::open_notification_settings();
+                        } else {
+                            notify(messages::sample(), &state);
+                        }
                     }
-                    "test" => notify(messages::sample(), &state),
                     "status" => platform::open_notification_settings(),
                     "privacy" => platform::open_url(PRIVACY_POLICY),
                     "login" => {
@@ -162,7 +178,7 @@ pub fn lock(dir: &Path) -> Result<Option<File>, String> {
     }
 }
 
-fn check_regularly(proxy: EventLoopProxy<Message>, requests: mpsc::Receiver<()>) {
+fn check_regularly(proxy: EventLoopProxy<Message>, requests: mpsc::Receiver<Request>) {
     let mut failures = 0;
     loop {
         let results = fetch::fetch_all();
@@ -179,6 +195,7 @@ fn check_regularly(proxy: EventLoopProxy<Message>, requests: mpsc::Receiver<()>)
             let left = next.saturating_duration_since(Instant::now());
             match requests.recv_timeout(if off { left.min(NOTICE_EVERY) } else { left }) {
                 Err(RecvTimeoutError::Disconnected) => return,
+                Ok(Request::Watch) => {}
                 Err(RecvTimeoutError::Timeout) if Instant::now() < next => {}
                 _ => break,
             }

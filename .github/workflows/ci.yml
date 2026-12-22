@@ -33,8 +33,7 @@ jobs:
           $needed = & $dumpbin /dependents target\release\reset-bell.exe | Select-String '\.dll$' | ForEach-Object { $_.Line.Trim() }
           "needs: $needed"
           if (-not $needed -or $needed -match 'vcruntime|msvcp|api-ms-win-crt') { throw 'the C runtime is not built in' }
-      - run: packaging/licenses/check.sh
-        shell: bash
+      - run: python packaging/licenses.py --check
       - name: Read the trackers through the proxy from Windows Settings
         run: python tests/proxy.py target/release/reset-bell.exe
       - name: Run the app for a moment
@@ -192,10 +191,12 @@ jobs:
           keytool -genkeypair -keystore test.jks -storepass throwaway -alias test -keyalg RSA -validity 9999 -dname CN=Test
           tools=$(ls -d "$ANDROID_HOME"/build-tools/3*.0 | sort -V | tail -1)
           "$tools/zipalign" -c -P 16 4 $out/apk/release/app-release*.apk
-          unzip -Z1 $out/apk/release/app-release*.apk | grep -E "^lib/|LICENSES"
-          for abi in $(unzip -Z1 $out/apk/release/app-release*.apk | sed -n 's|^lib/\([^/]*\)/.*|\1|p' | sort -u); do
-            unzip -Z1 $out/apk/release/app-release*.apk | grep -q "^lib/$abi/libreset_bell_bridge.so" || { echo "no core for $abi"; exit 1; }
+          unzip -Z1 $out/apk/release/app-release*.apk > files.txt
+          grep "^lib/" files.txt
+          for abi in $(sed -n 's|^lib/\([^/]*\)/.*|\1|p' files.txt | sort -u); do
+            grep "^lib/$abi/libreset_bell_bridge.so" files.txt || { echo "no core for $abi"; exit 1; }
           done
+          grep "^assets/THIRD-PARTY-LICENSES.txt" files.txt
           if [ -f $out/apk/release/app-release.apk ]; then
             cp $out/apk/release/app-release.apk apks/release.apk
             cp apks/release.apk reset-bell-android.apk
