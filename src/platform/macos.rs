@@ -3,7 +3,7 @@ use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AnyThread, define_class, msg_send};
 use objc2_app_kit::NSWorkspace;
-use objc2_foundation::{NSBundle, NSDictionary, NSError, NSNumber, NSString, NSURL};
+use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSError, NSNumber, NSString, NSURL};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification,
@@ -235,11 +235,13 @@ fn deliver(toast: &Toast) {
         // SAFETY: the keys and values are strings, which macOS can store.
         unsafe { content.setUserInfo(info.cast_unchecked()) };
     }
-    let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
-        &NSString::from_str(toast.tag),
-        &content,
-        None,
-    );
+    let center = UNUserNotificationCenter::currentNotificationCenter();
+    let tag = NSString::from_str(toast.tag);
+    // Using a submenu makes this the active app. From then on macOS would replace a notification that is
+    // still in its list without showing the new one.
+    center.removeDeliveredNotificationsWithIdentifiers(&NSArray::from_slice(&[&*tag]));
+    let request =
+        UNNotificationRequest::requestWithIdentifier_content_trigger(&tag, &content, None);
     let added = RcBlock::new(move |error: *mut NSError| {
         if error.is_null() {
             eprintln!("notification delivered: {title}");
@@ -249,8 +251,7 @@ fn deliver(toast: &Toast) {
         }
         UNFINISHED.fetch_sub(1, Ordering::SeqCst);
     });
-    UNUserNotificationCenter::currentNotificationCenter()
-        .addNotificationRequest_withCompletionHandler(&request, Some(&added));
+    center.addNotificationRequest_withCompletionHandler(&request, Some(&added));
 }
 
 pub fn open_url(url: &str) {
