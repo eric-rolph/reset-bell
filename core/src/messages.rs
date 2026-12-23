@@ -44,14 +44,21 @@ pub fn news(events: &[Event]) -> Option<Toast> {
         several => {
             let mut lines: Vec<String> = Vec::new();
             let mut room = MAX_LINES;
-            for event in several.iter().rev() {
-                let plans = event.scope.as_ref().map(|s| format!(", for {s}")).unwrap_or_default();
-                let line = format!("{} ({}{plans})", event.headline(), day(event.date));
-                let height = line.chars().count().div_ceil(LINE_CHARS);
-                if height > room {
-                    break;
+            let shown = several.len().min(MAX_LINES);
+            for (event, others) in several.iter().rev().zip((0..shown).rev()) {
+                let what = event.headline();
+                let when = day(event.date);
+                let mut line = format!("{what} ({when})");
+                room -= 1;
+                // The plans too, if every other reset still gets its line.
+                if let Some(scope) = &event.scope {
+                    let full = format!("{what} ({when}, for {scope})");
+                    let more = full.chars().count().div_ceil(LINE_CHARS) - 1;
+                    if more + others <= room {
+                        room -= more;
+                        line = full;
+                    }
                 }
-                room -= height;
                 lines.push(line);
             }
             let what =
@@ -74,7 +81,8 @@ pub fn one(event: &Event) -> Toast {
         body += &format!("For {scope}. ");
     }
     if let Some(until) = event.deadline() {
-        body += &format!("Use it by {}. ", local_time(until));
+        let use_it = if event.some_plans { "Some plans can use it until" } else { "Use it by" };
+        body += &format!("{use_it} {}. ", local_time(until));
     }
     body += &event.text;
     Toast {
@@ -97,27 +105,23 @@ pub fn one(event: &Event) -> Toast {
 
 /// One line about a saved reset, for the menu.
 pub fn saved_line(event: &Event) -> String {
+    let part = event.part.as_ref().map(|part| format!(", {part} reset")).unwrap_or_default();
     let plans = event.scope.as_ref().map(|scope| format!(" ({scope})")).unwrap_or_default();
-    saved_for_all(event) + &plans
+    format!("{}{part}: {}{plans}", event.provider.name(), usable(event))
 }
 
-fn saved_for_all(event: &Event) -> String {
-    let name = event.provider.name();
-    let part = event.part.as_ref().map(|part| format!(", {part} only")).unwrap_or_default();
+fn usable(event: &Event) -> String {
     match event.deadline() {
-        Some(until) => format!("{name}{part}: use it by {}", local_time(until)),
-        None => {
-            format!(
-                "{name}{part}: from {}, see your usage settings for the deadline",
-                day(event.date)
-            )
-        }
+        Some(until) if event.some_plans => format!("some plans until {}", local_time(until)),
+        Some(until) => format!("use it by {}", local_time(until)),
+        None => format!("from {}, see your usage settings for the deadline", day(event.date)),
     }
 }
 
 /// The only notification of the first run. It also shows that notifications work.
 pub fn welcome(state: &State, now: DateTime<Utc>) -> Toast {
-    let saved = state.saved(now);
+    let mut saved = state.saved(now);
+    saved.retain(|event| state.settings.wants(event));
     let latest: Vec<String> = Provider::ALL
         .iter()
         .filter_map(|p| state.latest(*p).map(|e| format!("{} {}", p.name(), day(e.date))))
@@ -126,7 +130,9 @@ pub fn welcome(state: &State, now: DateTime<Utc>) -> Toast {
     let body = match saved[..] {
         [] => latest,
         [first, ref others @ ..] => {
-            let mut body = format!("Saved reset for {}", saved_for_all(first));
+            let part = first.part.as_ref().map(|part| format!("{part} ")).unwrap_or_default();
+            let name = first.provider.name();
+            let mut body = format!("Saved {part}reset for {name}: {}", usable(first));
             let rest = match others.len() {
                 0 => latest,
                 1 => "1 more saved reset is in the bell's menu".into(),
@@ -182,6 +188,8 @@ mod tests {
             scope: None,
             part: None,
             usable_until: None,
+            deadline_by: None,
+            some_plans: false,
             source: "tracker.example".into(),
         }
     }
@@ -217,8 +225,9 @@ mod tests {
         assert!(first.starts_with("Claude Code: saved reset available (Dec "), "{first}");
         assert!(first.ends_with(", for Pro, Max, Ultra, Team and seat-based Enterprise)"));
         assert!(second.starts_with("Codex limits reset (Dec "), "{second}");
-        let full = news(&[codex, saved.clone(), saved]).unwrap();
-        assert_eq!((full.title.as_str(), full.body.lines().count()), ("3 new resets", 1));
+        let full = news(&[codex, saved.clone(), saved.clone(), saved]).unwrap();
+        assert_eq!((full.title.as_str(), full.body.lines().count()), ("4 new resets", 4));
+        assert!(!full.body.contains("Pro"), "no reset is left out for the plans of another");
     }
 
     #[test]
@@ -231,8 +240,11 @@ mod tests {
         saved.part = Some("Fable".into());
         saved.usable_until = Some("2026-12-31T20:00:00Z".parse().unwrap());
         let line = saved_line(&saved);
-        assert!(line.starts_with("Codex, Fable only: use it by "), "{line}");
+        assert!(line.starts_with("Codex, Fable reset: use it by "), "{line}");
         assert!(line.ends_with("M (Business teams)"), "{line}");
+        saved.some_plans = true;
+        assert!(saved_line(&saved).starts_with("Codex, Fable reset: some plans until "));
+        assert!(one(&saved).body.starts_with("For Business teams. Some plans can use it until "));
         // Not the end of something else that was announced in the same post.
         saved.usable_until = Some("2027-02-28T08:00:00Z".parse().unwrap());
         assert_eq!(one(&saved).body, "For Business teams. Enjoy.");

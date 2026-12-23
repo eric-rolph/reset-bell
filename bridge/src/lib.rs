@@ -52,6 +52,8 @@ struct EventView {
     url: Option<String>,
     date: i64,
     usable_until: Option<i64>,
+    /// `usable_until` may not hold for all plans.
+    some_plans: bool,
     /// Only for a saved reset: until when to show it as one that the user may still have.
     listed_until: Option<i64>,
 }
@@ -102,6 +104,7 @@ fn process(input: &str) -> Result<String, String> {
                 url: event.url.clone(),
                 date: event.date.timestamp(),
                 usable_until: event.deadline().map(|until| until.timestamp()),
+                some_plans: event.some_plans,
                 listed_until: event.listed_until().map(|until| until.timestamp()),
             })
             .collect(),

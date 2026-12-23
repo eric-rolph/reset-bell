@@ -8,6 +8,7 @@ import android.os.LocaleList
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
@@ -148,7 +149,7 @@ class JourneyTest {
             open()
         }
         open()
-        text("of 5 trackers")
+        text("Read the announcement")
         assertTrue(Notifier.enabled(context))
         switch(false)
         text("Allow notifications in Settings").click()
@@ -156,7 +157,7 @@ class JourneyTest {
         shot("allow-in-settings")
         open()
         switch(true)
-        text("of 5 trackers")
+        text("Read the announcement")
         assertFalse(device.hasObject(By.text("Allow notifications in Settings")))
     }
 
@@ -187,8 +188,15 @@ class JourneyTest {
     /** The real trackers, for the store pictures. */
     @Test fun liveScreens() {
         open()
-        text("of 5 trackers")
+        text("Read the announcement")
         shot("1-latest")
+        // Below the cards, which can fill more than one screen.
+        val checked = By.textContains("of 5 trackers")
+        if (!device.hasObject(checked)) {
+            device.findObject(By.scrollable(true)).scrollUntil(Direction.DOWN, Until.hasObject(checked))
+        }
+        text("of 5 trackers")
+        shot("latest-end")
         tab("History")
         text("via ")
         shot("2-history")
@@ -213,7 +221,7 @@ class JourneyTest {
         tab("Latest")
         device.executeShellCommand("cmd uimode night yes")
         Thread.sleep(2000)
-        text("of 5 trackers")
+        text("Read the announcement")
         shot("4-dark")
         device.executeShellCommand("cmd uimode night no")
         device.executeShellCommand("settings put system font_scale 2.0")

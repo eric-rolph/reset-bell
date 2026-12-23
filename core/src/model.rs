@@ -16,8 +16,9 @@ const SAME_LINK_WINDOW: Duration = Duration::days(14);
 const NEWS_WINDOW: Duration = Duration::days(3);
 /// A saved reset that may still be usable stays news for longer.
 const SAVED_NEWS_WINDOW: Duration = Duration::days(30);
-/// OpenAI's saved resets last 30 days unless an offer says otherwise, and the only exception so far was
-/// shorter (help.openai.com, June and November 2026). They can arrive a day after the announcement.
+/// OpenAI's saved resets last 30 days, according to the ChatGPT release notes of June 11, 2026, and can
+/// arrive a day after the announcement. An offer can set another period. The only one so far was shorter,
+/// so look at this again if OpenAI ever gives a saved reset for longer.
 const SAVED_LASTS: Duration = Duration::days(31);
 /// Tolerates small clock differences; anything dated further ahead waits until its time comes.
 const CLOCK_SKEW: Duration = Duration::minutes(10);
@@ -64,11 +65,17 @@ pub struct Event {
     /// The plans concerned, when the reset is not for everyone.
     #[serde(default)]
     pub scope: Option<String>,
-    /// What is reset, when that is not everything: "Fable" for a reset of only that model's limits.
+    /// What is reset, when that is not everything: "Fable" if only that model's weekly limit is.
     #[serde(default)]
     pub part: Option<String>,
     /// As a tracker gave it. `deadline` is the one to show.
     pub usable_until: Option<DateTime<Utc>>,
+    /// The tracker that gave `usable_until`, if it was not `source`.
+    #[serde(default)]
+    pub deadline_by: Option<String>,
+    /// `usable_until` is from another post about this reset, so it may not hold for all plans.
+    #[serde(default)]
+    pub some_plans: bool,
     /// Host name of the tracker that reported it.
     pub source: String,
 }
@@ -81,8 +88,10 @@ impl Event {
     /// When a saved reset runs out, if that is known. A tracker once took the end of another offer in the
     /// same post for it, four weeks too late, so for Codex a date beyond OpenAI's own limit does not count.
     pub fn deadline(&self) -> Option<DateTime<Utc>> {
-        self.usable_until
-            .filter(|until| self.provider != Provider::Codex || *until - self.date <= SAVED_LASTS)
+        self.usable_until.filter(|until| {
+            let lasts = *until - self.date;
+            lasts > Duration::zero() && (self.provider != Provider::Codex || lasts <= SAVED_LASTS)
+        })
     }
 
     /// Until when a saved reset is listed as one that the user may still have. `None` for other events.
@@ -130,7 +139,7 @@ impl Settings {
         }
     }
 
-    fn wants(&self, event: &Event) -> bool {
+    pub(crate) fn wants(&self, event: &Event) -> bool {
         let provider = match event.provider {
             Provider::Claude => self.claude,
             Provider::Codex => self.codex,
@@ -196,13 +205,11 @@ impl State {
         fresh
     }
 
-    /// Every saved reset that the user may still have, the first one to run out first.
+    /// Every saved reset that the user may still have, the first one to run out first. Also those of
+    /// products without notifications, like everything else that the menu shows.
     pub fn saved(&self, now: DateTime<Utc>) -> Vec<&Event> {
-        let mut saved: Vec<&Event> = self
-            .events
-            .iter()
-            .filter(|event| event.may_be_usable(now) && self.settings.wants(event))
-            .collect();
+        let mut saved: Vec<&Event> =
+            self.events.iter().filter(|event| event.may_be_usable(now)).collect();
         saved.sort_by_key(|event| event.listed_until());
         saved
     }
@@ -215,25 +222,29 @@ impl State {
 /// Adds what another report of the same reset says to the one that is known.
 fn learn(known: &mut Event, report: Event) {
     let same_post = same_link(known, &report);
+    let own = known.source == report.source;
+    let by = (!own).then(|| report.source.clone());
     // Another tracker may say more clearly that this post is about a reset to save.
-    if same_post
-        && known.kind == Kind::Reset
-        && report.kind == Kind::Saved
-        && report.usable_until.is_some()
-    {
+    if same_post && known.kind == Kind::Reset && report.kind == Kind::Saved {
         known.kind = Kind::Saved;
     }
-    // Trackers correct themselves.
-    let corrected = same_post && known.source == report.source;
-    if known.kind == Kind::Saved
-        && report.deadline().is_some()
-        && (corrected || known.deadline().is_none())
-    {
-        known.usable_until = report.usable_until;
+    // A post can also promise the next reset, which may have other plans and dates.
+    let same = same_post && known.kind == report.kind;
+    if known.kind == Kind::Saved {
+        // Any deadline is better than none, and one from the same post is better than one from another.
+        // Trackers also correct the one they gave, or withdraw it.
+        let stated = report.deadline().is_some();
+        let better = known.deadline().is_none() || (same && (known.some_plans || own));
+        let corrected = same && !known.some_plans && known.deadline_by == by;
+        if (stated && better) || corrected {
+            known.usable_until = report.usable_until;
+            known.deadline_by = by;
+            known.some_plans = stated && !same_post;
+        }
     }
     // Only one of them may name the plans. Two posts can be about different plans.
-    if same_post {
-        if report.scope.is_some() && (corrected || known.scope.is_none()) {
+    if same {
+        if report.scope.is_some() && (own || known.scope.is_none()) {
             known.scope = report.scope;
         }
         known.part = known.part.take().or(report.part);
@@ -292,6 +303,8 @@ mod tests {
             scope: None,
             part: None,
             usable_until: None,
+            deadline_by: None,
+            some_plans: false,
             source: "test".into(),
         }
     }
@@ -473,7 +486,7 @@ mod tests {
         assert_eq!(state.saved(at(NOW)), vec![&saved]);
         assert!(state.saved(at("2026-12-26T00:00:00Z")).is_empty());
         state.settings.claude = false;
-        assert!(state.saved(at(NOW)).is_empty(), "muted");
+        assert_eq!(state.saved(at(NOW)), vec![&saved], "without notifications, but still usable");
     }
 
     /// As it was on this day: only the newest of each product was mentioned, and only with a deadline.
@@ -541,6 +554,66 @@ mod tests {
         assert!(state.absorb(vec![vague.clone(), exact], at(NOW)).is_empty());
         assert_eq!(state.events[0].scope, vague.scope);
         assert_eq!(state.events[0].usable_until, vague.usable_until);
+    }
+
+    #[test]
+    fn a_deadline_from_another_post_is_for_some_plans() {
+        let mut everyone = event(Claude, Saved, "2026-12-18T18:00:00Z", "https://x.com/a/status/1");
+        everyone.source = "first".into();
+        everyone.scope = Some("paid subscribers".into());
+        let mut ultra = event(Claude, Saved, "2026-12-18T18:30:00Z", "https://x.com/b/status/2");
+        ultra.source = "second".into();
+        ultra.usable_until = Some(at("2027-03-09T07:59:00Z"));
+        let mut state = running();
+        let new = state.absorb(vec![everyone.clone(), ultra.clone()], at(NOW));
+        assert_eq!(new.len(), 1);
+        assert!(new[0].some_plans && new[0].deadline() == ultra.usable_until);
+        let learned = state.events.clone();
+        state.absorb(vec![ultra.clone(), everyone.clone()], at(NOW));
+        assert_eq!(state.events, learned, "the same on every check");
+
+        // Version 1.0.1 kept such a deadline as if it were the first tracker's own.
+        state.events[0].deadline_by = None;
+        state.events[0].some_plans = false;
+        state.absorb(vec![everyone.clone(), ultra.clone()], at(NOW));
+        assert_eq!(state.events, learned);
+
+        // Then somebody gives the one of the post itself.
+        let mut exact = everyone.clone();
+        exact.source = "third".into();
+        exact.usable_until = Some(at("2026-12-25T07:59:00Z"));
+        state.absorb(vec![everyone.clone(), ultra.clone(), exact.clone()], at(NOW));
+        assert!(!state.events[0].some_plans && state.events[0].deadline() == exact.usable_until);
+        // And corrects it.
+        exact.usable_until = Some(at("2026-12-26T07:59:00Z"));
+        state.absorb(vec![everyone, ultra, exact.clone()], at(NOW));
+        assert_eq!(state.events[0].deadline(), exact.usable_until);
+    }
+
+    #[test]
+    fn a_deadline_before_the_reset_is_a_mistake() {
+        let mut state = running();
+        let mut wrong_year =
+            event(Claude, Saved, "2026-12-19T22:21:00Z", "https://x.com/a/status/1");
+        wrong_year.usable_until = Some(at("2026-01-05T07:59:00Z"));
+        let new = state.absorb(vec![wrong_year.clone()], at(NOW));
+        assert_eq!((new.len(), new[0].deadline()), (1, None));
+        let mut right = wrong_year.clone();
+        right.source = "second".into();
+        right.usable_until = Some(at("2027-01-05T07:59:00Z"));
+        for _ in 0..2 {
+            state.absorb(vec![wrong_year.clone(), right.clone()], at(NOW));
+            assert_eq!(state.events[0].deadline(), right.usable_until);
+        }
+    }
+
+    #[test]
+    fn a_reset_does_not_take_the_plans_of_the_next_one() {
+        let done = event(Codex, Reset, "2026-12-19T22:21:00Z", "https://x.com/a/status/1");
+        let mut next = event(Codex, Announced, "2026-12-19T22:21:00Z", "https://x.com/a/status/1");
+        next.scope = Some("Business".into());
+        let new = running().absorb(vec![next, done], at(NOW));
+        assert_eq!((new.len(), &new[0].scope), (1, &None));
     }
 
     #[test]

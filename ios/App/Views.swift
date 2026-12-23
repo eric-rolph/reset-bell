@@ -102,7 +102,8 @@ struct SavedReset: View {
         let name = event.part.map { "Saved \($0) reset" } ?? "Saved reset"
         VStack(alignment: .leading) {
             if let until = event.usableUntil {
-                Text("\(name): use it by \(until.formatted(date: .abbreviated, time: .shortened))")
+                let what = event.somePlans == true ? "some plans until" : "use it by"
+                Text("\(name): \(what) \(until.formatted(date: .abbreviated, time: .shortened))")
             } else {
                 Text("\(name) from \(event.date.formatted(date: .abbreviated, time: .omitted))")
             }

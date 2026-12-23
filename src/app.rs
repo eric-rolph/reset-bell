@@ -5,6 +5,7 @@ use crate::{platform, store};
 use chrono::{DateTime, Utc};
 use reset_bell_core::messages::{self, Toast, day, local_time, problem};
 use reset_bell_core::model::{Provider, State};
+use std::cell::RefCell;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -165,7 +166,6 @@ pub fn run(dir: PathBuf, from_notification: bool) -> Result<(), String> {
                             } else if row.enabled.id().as_ref() == id {
                                 *state.settings.provider_mut(*provider) = row.enabled.is_checked();
                                 save(&dir, &state);
-                                tray.list_saved(&state);
                             }
                         }
                     }
@@ -292,6 +292,8 @@ struct ProviderRow {
 struct Tray {
     icon: TrayIcon,
     saved: Submenu,
+    /// The text and link of each line in it.
+    listed: RefCell<Vec<(String, Option<String>)>>,
     status: MenuItem,
     login: CheckMenuItem,
     sound: CheckMenuItem,
@@ -369,35 +371,41 @@ impl Tray {
         #[cfg(not(target_os = "macos"))]
         let builder = builder.with_icon(tray_image()?);
         let icon = builder.build()?;
-        Ok(Tray { icon, saved, status, login, sound, announced, providers })
+        Ok(Tray {
+            icon,
+            saved,
+            listed: RefCell::default(),
+            status,
+            login,
+            sound,
+            announced,
+            providers,
+        })
     }
 
     /// Lists the saved resets that the user may still have. The app cannot know which ones are used.
     fn list_saved(&self, state: &State) {
-        let saved = state.saved(Utc::now());
-        // An "&" would underline the next letter. Two of them stand for one.
-        let lines: Vec<String> =
-            saved.iter().map(|event| messages::saved_line(event).replace('&', "&&")).collect();
-        let shown: Vec<String> = self
-            .saved
-            .items()
-            .iter()
-            .filter_map(|item| item.as_menuitem().map(MenuItem::text))
+        let now: Vec<(String, Option<String>)> = state
+            .saved(Utc::now())
+            .into_iter()
+            // An "&" would underline the next letter. Two of them stand for one.
+            .map(|event| (messages::saved_line(event).replace('&', "&&"), event.url.clone()))
             .collect();
         // The menu may be open, so it is only touched when something is different.
-        if lines == shown {
+        if *self.listed.borrow() == now {
             return;
         }
         while self.saved.remove_at(0).is_some() {}
-        for (event, line) in saved.iter().zip(lines) {
-            let id = format!("{SAVED_LINK}{}", event.url.as_deref().unwrap_or_default());
-            let item = MenuItem::with_id(id, line, event.url.is_some(), None);
+        for (line, url) in &now {
+            let id = format!("{SAVED_LINK}{}", url.as_deref().unwrap_or_default());
+            let item = MenuItem::with_id(id, line, url.is_some(), None);
             if let Err(error) = self.saved.append(&item) {
                 eprintln!("cannot list a saved reset: {error}");
             }
         }
-        self.saved.set_text(saved_title(saved.len()));
-        self.saved.set_enabled(!saved.is_empty());
+        self.saved.set_text(saved_title(now.len()));
+        self.saved.set_enabled(!now.is_empty());
+        self.listed.replace(now);
     }
 
     fn refresh(&self, state: &State, status: &Status) {

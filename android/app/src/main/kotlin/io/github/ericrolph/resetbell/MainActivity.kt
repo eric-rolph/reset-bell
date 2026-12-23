@@ -237,7 +237,8 @@ private fun ProductCard(product: String, events: List<Event>, now: Long) = Panel
         val name = saved.part?.let { "Saved $it reset" } ?: "Saved reset"
         val plans = saved.scope?.let { "For $it" }
         if (saved.usableUntil != null) {
-            LinkRow("$name: use it by ${context.dateTime(saved.usableUntil)}", plans, saved.url)
+            val what = if (saved.somePlans) "some plans until" else "use it by"
+            LinkRow("$name: $what ${context.dateTime(saved.usableUntil)}", plans, saved.url)
         } else {
             val detail = listOfNotNull(plans, "See your usage settings for the deadline").joinToString("\n")
             LinkRow("$name from ${date(saved.date, "MMM d")}", detail, saved.url)

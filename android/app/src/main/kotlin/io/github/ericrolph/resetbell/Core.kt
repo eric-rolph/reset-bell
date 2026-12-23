@@ -33,6 +33,7 @@ data class Event(
     val url: String?,
     val date: Long,
     val usableUntil: Long?,
+    val somePlans: Boolean,
     /** Only for a saved reset: until when to show it as one that the user may still have. */
     val listedUntil: Long?,
 ) {
@@ -76,7 +77,7 @@ object Core {
         Event(
             it.getString("provider"), it.getString("kind"), it.getString("headline"), it.getString("text"),
             it.text("scope"), it.text("part"), it.getString("source"), it.text("url"),
-            it.getLong("date") * 1000, it.time("usable_until"), it.time("listed_until"),
+            it.getLong("date") * 1000, it.time("usable_until"), it.optBoolean("some_plans"), it.time("listed_until"),
         )
     }
 

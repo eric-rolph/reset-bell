@@ -1,6 +1,8 @@
 // Finds something on screen by its text and clicks it with the mouse, like a user would.
 //   osascript -l JavaScript click.js menu             lists Reset Bell's menu
-//   osascript -l JavaScript click.js menu "Check now" clicks an item in it, or lists what is in a submenu
+//   osascript -l JavaScript click.js menu "Check now" clicks an item in it
+//   osascript -l JavaScript click.js submenu "Notify me about" "$PWD/submenu.png"
+//                                                     opens a submenu, takes a picture and lists it
 //   osascript -l JavaScript click.js banner "Test:" "$PWD/banner.png"
 //                                                     takes a picture, then clicks this notification
 ObjC.import('CoreGraphics')
@@ -8,19 +10,20 @@ ObjC.import('CoreGraphics')
 // Elements are looked up again on every use and may be gone by then, so keep the place instead.
 const placeOf = element => [...element.position(), ...element.size()]
 
-function click([x, y, width, height]) {
-  const point = $.CGPointMake(x + width / 2, y + height / 2)
-  for (const type of [$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) {
-    $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent($(), type, point, $.kCGMouseButtonLeft))
+function point([x, y, width, height], events) {
+  const place = $.CGPointMake(x + width / 2, y + height / 2)
+  for (const type of events) {
+    $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent($(), type, place, $.kCGMouseButtonLeft))
     delay(0.2)
   }
 }
+const click = place => point(place, [$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp])
 
 const attempt = (get, otherwise) => {
   try { return get() ?? otherwise } catch { return otherwise }
 }
 
-function menu(system, wanted, picture) {
+function menu(system, wanted, picture, isSubmenu) {
   const app = system.processes.whose({ bundleIdentifier: 'io.github.eric-rolph.reset-bell' })[0]
   let icon
   // macOS sometimes needs a moment to answer right after a menu has closed.
@@ -38,16 +41,17 @@ function menu(system, wanted, picture) {
   }
   const lines = items.map(describe)
   const found = items.find((_, i) => wanted && lines[i].slice(4) === wanted)
-  if (found) click(placeOf(found))
-  const inside = found ? attempt(() => found.menus[0].menuItems(), []).map(describe) : []
-  if (inside.length) {
-    delay(1)
-    if (picture) screenshot(picture)
-    for (let i = 0; i < 2; i++) system.keyCode(53) // Escape, for the submenu and the menu
+  if (found && isSubmenu) {
+    point(placeOf(found), [$.kCGEventMouseMoved])
+    delay(1.5)
+    screenshot(picture)
+    const inside = found.menus[0].menuItems().map(describe)
+    click(placeOf(icon)) // closes the menu
     delay(0.5)
     return inside.join('\n')
   }
-  if (!found) system.keyCode(53)
+  if (found) click(placeOf(found))
+  else system.keyCode(53) // Escape
   if (wanted && !found) throw new Error(`no "${wanted}" in:\n${lines.join('\n')}`)
   delay(0.5)
   return lines.join('\n')
@@ -99,5 +103,5 @@ function banner(system, wanted, picture) {
 
 function run([where, text, picture]) {
   const system = Application('System Events')
-  return where === 'menu' ? menu(system, text, picture) : banner(system, text, picture)
+  return where === 'banner' ? banner(system, text, picture) : menu(system, text, picture, where === 'submenu')
 }

@@ -105,11 +105,12 @@ fn parse_entry(entry: roxmltree::Node, source: &Source) -> Option<Event> {
         .and_then(|child| child.attribute("href").or(child.text()))
         .unwrap_or_default();
 
-    let all = format!("{title}\n{}\n{description}", categories.join("\n")).to_lowercase();
+    let label = format!("{title}\n{}", categories.join("\n")).to_lowercase();
+    let says_saved = label.contains("banked") || label.contains("saved reset");
     let use_by = use_by(description);
     let kind = if title.to_lowercase().contains("scheduled") {
         Kind::Announced
-    } else if use_by.is_some() || all.contains("banked") || all.contains("saved reset") {
+    } else if use_by.is_some() || says_saved || gives_saved_reset(description) {
         Kind::Saved
     } else {
         Kind::Reset
@@ -130,8 +131,18 @@ fn parse_entry(entry: roxmltree::Node, source: &Source) -> Option<Event> {
         scope: narrow_scope(description),
         part: part_from(title),
         usable_until,
+        deadline_by: None,
+        some_plans: false,
         source: source.name.into(),
     })
+}
+
+/// Whether a post gives "a banked reset". Several "banked resets" are those that people already have, as
+/// in "a hard reset given some users had stacked up to three banked resets already" (June 28, 2026).
+fn gives_saved_reset(text: &str) -> bool {
+    let text = text.to_lowercase();
+    let mut rest = ["banked reset", "saved reset"].iter().flat_map(|name| text.split(name).skip(1));
+    rest.any(|rest| !rest.starts_with('s'))
 }
 
 /// "Fable" from a title like "Claude Code banked Fable-only reset". A plan is not a part of the limits.
@@ -376,6 +387,22 @@ Scope: Pro, Max · Usable until: 2026-12-25T07:59:00.000Z · Source: @someone</d
         );
         let event = parse(&xml, &SOURCES[4]).unwrap().remove(0);
         assert_eq!(event.headline(), "Claude Code: saved Fable reset available");
+    }
+
+    #[test]
+    fn a_reset_that_mentions_saved_ones_is_not_one() {
+        let kind = |title: &str, text: &str| {
+            let entry = format!(
+                "<rss><channel><item><title>{title}</title><category>OpenAI Codex</category>\
+                 <pubDate>Sun, 28 Jun 2026 23:54:07 GMT</pubDate>\
+                 <description>{text}</description></item></channel></rss>"
+            );
+            parse(&entry, &SOURCES[0]).unwrap()[0].kind
+        };
+        let given = "A hard reset given some users had stacked up to three banked resets already.";
+        assert_eq!(kind("Codex Full Reset", given), Kind::Reset);
+        assert_eq!(kind("Codex Full Reset", "We have added a banked reset for all."), Kind::Saved);
+        assert_eq!(kind("Codex Banked Reset", "Two banked resets for everyone!"), Kind::Saved);
     }
 
     #[test]

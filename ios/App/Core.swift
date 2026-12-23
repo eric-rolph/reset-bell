@@ -45,6 +45,7 @@ enum Core {
         var url: String?
         var date: Date
         var usableUntil: Date?
+        var somePlans: Bool?
         var listedUntil: Date?
 
         var id: String { "\(provider) \(kind.rawValue) \(date.timeIntervalSince1970)" }

@@ -52,7 +52,7 @@ grep -qF "$local_time" menu.txt
 saved=$(sed -n 's/^\[ \] \(Saved resets you may still have: .*\)/\1/p' menu.txt)
 test -n "$saved"
 if test "${saved##*: }" != none; then
-  menu "$saved" "$PWD/shots/saved.png" | tee saved.txt
+  osascript -l JavaScript tests/mac/click.js submenu "$saved" "$PWD/shots/saved.png" | tee saved.txt
   test "$(grep -cE "use it by|for the deadline" saved.txt)" -eq "${saved##*: }"
 fi
 for i in 1 2 3; do menu "Check now" > menu.txt; done
