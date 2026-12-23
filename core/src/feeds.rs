@@ -133,7 +133,7 @@ fn parse_entry(entry: roxmltree::Node, source: &Source) -> Option<Event> {
         usable_until,
         deadline_from: None,
         main: None,
-        upgraded: false,
+        disputed: false,
         source: source.name.into(),
     })
 }

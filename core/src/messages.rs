@@ -38,10 +38,10 @@ pub fn day(time: DateTime<Utc>) -> String {
 }
 
 /// One notification for everything a check turned up, however much that is.
-pub fn news(events: &[Event]) -> Option<Toast> {
+pub fn news(events: &[Event], now: DateTime<Utc>) -> Option<Toast> {
     match events {
         [] => None,
-        [event] => Some(one(event)),
+        [event] => Some(one(event, now)),
         several => {
             let mut lines: Vec<String> = Vec::new();
             let mut room = LINES_BEFORE_FOOTER;
@@ -78,12 +78,12 @@ pub fn news(events: &[Event]) -> Option<Toast> {
     }
 }
 
-pub fn one(event: &Event) -> Toast {
+pub fn one(event: &Event, now: DateTime<Utc>) -> Toast {
     let mut body = String::new();
     if let Some(scope) = &event.scope {
         body += &format!("For {scope}. ");
     }
-    if let Some(until) = event.deadline() {
+    if let Some(until) = event.open_deadline(now) {
         let use_it = if event.some_plans() { "Some plans can use it until" } else { "Use it by" };
         body += &format!("{use_it} {}. ", local_time(until));
     }
@@ -107,14 +107,14 @@ pub fn one(event: &Event) -> Toast {
 }
 
 /// One line about a saved reset, for the menu.
-pub fn saved_line(event: &Event) -> String {
+pub fn saved_line(event: &Event, now: DateTime<Utc>) -> String {
     let part = event.part.as_ref().map(|part| format!(", {part} reset")).unwrap_or_default();
     let plans = event.scope.as_ref().map(|scope| format!(" ({scope})")).unwrap_or_default();
-    format!("{}{part}: {}{plans}", event.provider.name(), usable(event))
+    format!("{}{part}: {}{plans}", event.provider.name(), usable(event, now))
 }
 
-fn usable(event: &Event) -> String {
-    match event.deadline() {
+fn usable(event: &Event, now: DateTime<Utc>) -> String {
+    match event.open_deadline(now) {
         Some(until) if event.some_plans() => format!("some plans until {}", local_time(until)),
         Some(until) => format!("use it by {}", local_time(until)),
         None => format!("from {}, see your usage settings for the deadline", day(event.date)),
@@ -135,7 +135,7 @@ pub fn welcome(state: &State, now: DateTime<Utc>) -> Toast {
         [first, ref others @ ..] => {
             let part = first.part.as_ref().map(|part| format!("{part} ")).unwrap_or_default();
             let name = first.provider.name();
-            let mut body = format!("Saved {part}reset for {name}: {}", usable(first));
+            let mut body = format!("Saved {part}reset for {name}: {}", usable(first, now));
             let rest = match others.len() {
                 0 => latest,
                 1 => "1 more saved reset is in the bell's menu".into(),
@@ -182,6 +182,10 @@ mod tests {
     use super::*;
     use crate::model::Post;
 
+    fn now() -> DateTime<Utc> {
+        "2026-12-20T00:00:00Z".parse().unwrap()
+    }
+
     fn event(provider: Provider, kind: Kind) -> Event {
         Event {
             provider,
@@ -194,18 +198,18 @@ mod tests {
             usable_until: None,
             deadline_from: None,
             main: None,
-            upgraded: false,
+            disputed: false,
             source: "tracker.example".into(),
         }
     }
 
     #[test]
     fn a_check_gives_at_most_one_notification() {
-        assert!(news(&[]).is_none());
+        assert!(news(&[], now()).is_none());
         let codex = event(Provider::Codex, Kind::Reset);
-        assert_eq!(news(std::slice::from_ref(&codex)).unwrap().title, "Codex limits reset");
+        assert_eq!(news(std::slice::from_ref(&codex), now()).unwrap().title, "Codex limits reset");
         let many: Vec<Event> = std::iter::repeat_n(codex, 9).collect();
-        let toast = news(&many).unwrap();
+        let toast = news(&many, now()).unwrap();
         assert_eq!(toast.title, "9 new resets");
         assert_eq!(toast.body.lines().count(), 4);
     }
@@ -214,9 +218,9 @@ mod tests {
     fn a_reset_for_some_plans_says_so_first() {
         let mut max = event(Provider::Claude, Kind::Reset);
         max.scope = Some("Claude Max plans".into());
-        assert_eq!(one(&max).body, "For Claude Max plans. Enjoy.");
+        assert_eq!(one(&max, now()).body, "For Claude Max plans. Enjoy.");
         max.text = "word ".repeat(60);
-        let long = one(&max).body;
+        let long = one(&max, now()).body;
         assert!(long.ends_with("word…") && long.chars().count() <= MAX_BODY_CHARS, "{long}");
     }
 
@@ -225,12 +229,12 @@ mod tests {
         let mut saved = event(Provider::Claude, Kind::Saved);
         saved.scope = Some("Pro, Max, Ultra, Team and seat-based Enterprise".into());
         let codex = event(Provider::Codex, Kind::Reset);
-        let toast = news(&[codex.clone(), saved.clone()]).unwrap();
+        let toast = news(&[codex.clone(), saved.clone()], now()).unwrap();
         let (first, second) = toast.body.split_once('\n').unwrap();
         assert!(first.starts_with("Claude Code: saved reset (Dec "), "{first}");
         assert!(first.ends_with(", for Pro, Max, Ultra, Team and seat-based Enterprise)"));
         assert!(second.starts_with("Codex limits reset (Dec "), "{second}");
-        let full = news(&[codex, saved.clone(), saved.clone(), saved]).unwrap();
+        let full = news(&[codex, saved.clone(), saved.clone(), saved], now()).unwrap();
         assert_eq!((full.title.as_str(), full.body.lines().count()), ("4 new resets", 4));
         assert!(!full.body.contains("Pro"), "no reset is left out for the plans of another");
     }
@@ -245,7 +249,7 @@ mod tests {
         for others in 1..=2 {
             let mut all = vec![fable.clone(); others];
             all.push(saved.clone());
-            let body = news(&all).unwrap().body;
+            let body = news(&all, now()).unwrap().body;
             let rows: usize = body.lines().map(|l| l.chars().count().div_ceil(LINE_CHARS)).sum();
             assert!(rows <= LINES_BEFORE_FOOTER && body.lines().count() == all.len(), "{body}");
         }
@@ -254,39 +258,48 @@ mod tests {
     #[test]
     fn a_saved_reset_says_how_long_and_for_whom() {
         let mut saved = event(Provider::Codex, Kind::Saved);
-        let no_deadline = saved_line(&saved);
+        let no_deadline = saved_line(&saved, now());
         assert!(no_deadline.starts_with("Codex: from Dec "), "{no_deadline}");
         assert!(no_deadline.ends_with(", see your usage settings for the deadline"));
         saved.scope = Some("Business teams".into());
         saved.part = Some("Fable".into());
         saved.usable_until = Some("2026-12-31T20:00:00Z".parse().unwrap());
-        let line = saved_line(&saved);
+        let line = saved_line(&saved, now());
         assert!(line.starts_with("Codex, Fable reset: use it by "), "{line}");
         assert!(line.ends_with("M (Business teams)"), "{line}");
         saved.deadline_from = Some(Post { key: Some("2".into()), by: "another.example".into() });
-        assert!(saved_line(&saved).starts_with("Codex, Fable reset: some plans until "));
-        assert!(one(&saved).body.starts_with("For Business teams. Some plans can use it until "));
+        assert!(saved_line(&saved, now()).starts_with("Codex, Fable reset: some plans until "));
+        assert!(
+            one(&saved, now()).body.starts_with("For Business teams. Some plans can use it until ")
+        );
+        let later = "2027-01-02T00:00:00Z".parse().unwrap();
+        assert!(saved_line(&saved, later).starts_with("Codex, Fable reset: from Dec "));
+        assert_eq!(one(&saved, later).body, "For Business teams. Enjoy.");
         // Not the end of something else that was announced in the same post.
         saved.usable_until = Some("2027-02-28T08:00:00Z".parse().unwrap());
-        assert_eq!(one(&saved).body, "For Business teams. Enjoy.");
+        assert_eq!(one(&saved, now()).body, "For Business teams. Enjoy.");
     }
 
     #[test]
     fn without_an_official_link_there_is_none() {
         let mut odd = event(Provider::Codex, Kind::Reset);
         odd.url = None;
-        assert_eq!(one(&odd).url, None, "not even the tracker's own page, which may be hacked");
+        assert_eq!(
+            one(&odd, now()).url,
+            None,
+            "not even the tracker's own page, which may be hacked"
+        );
     }
 
     #[test]
     fn a_promise_is_not_counted_as_a_reset() {
         let both = [event(Provider::Codex, Kind::Reset), event(Provider::Claude, Kind::Announced)];
-        assert_eq!(news(&both).unwrap().title, "2 reset updates");
+        assert_eq!(news(&both, now()).unwrap().title, "2 reset updates");
     }
 
     #[test]
     fn welcome_mentions_saved_resets_that_can_still_be_used() {
-        let now = "2026-12-20T00:00:00Z".parse().unwrap();
+        let now = now();
         let mut saved = event(Provider::Claude, Kind::Saved);
         saved.usable_until = Some("2026-12-25T07:59:00Z".parse().unwrap());
         let mut state = State::default();
@@ -299,7 +312,7 @@ mod tests {
 
     #[test]
     fn welcome_has_room_for_one_saved_reset_and_counts_the_others() {
-        let now = "2026-12-20T00:00:00Z".parse().unwrap();
+        let now = now();
         let mut saved = event(Provider::Claude, Kind::Saved);
         saved.usable_until = Some("2026-12-25T07:59:00Z".parse().unwrap());
         saved.scope = Some("Pro, Max, Ultra, Team and seat-based Enterprise".into());

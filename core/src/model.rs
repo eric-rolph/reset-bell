@@ -3,6 +3,7 @@
 use crate::feeds::SOURCES;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
+use std::cmp::Reverse;
 
 /// Vendors often post again when a reset has reached everyone, up to 18 hours after the first post.
 /// Separate resets come a day or more apart; the only closer pair on record (Codex, July 2026) was
@@ -91,9 +92,9 @@ pub struct Event {
     /// The post that says what this saved reset is about, if a more preferred tracker than `source` gave it.
     #[serde(default)]
     pub main: Option<Post>,
-    /// First known as a normal reset, until another tracker said that it is one to save.
+    /// One tracker called this post a normal reset and another one a reset to save.
     #[serde(default)]
-    pub upgraded: bool,
+    pub disputed: bool,
     /// Host name of the tracker that reported it.
     pub source: String,
 }
@@ -110,6 +111,11 @@ impl Event {
             let lasts = *until - self.date;
             lasts > Duration::zero() && (self.provider != Provider::Codex || lasts <= SAVED_LASTS)
         })
+    }
+
+    /// The deadline to show. Once the one for some plans has passed, that of the others is unknown.
+    pub fn open_deadline(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        self.deadline().filter(|until| !self.some_plans() || *until > now)
     }
 
     /// Whether the deadline is from another post than the main one. It may not hold for all plans then.
@@ -213,14 +219,13 @@ impl State {
                 continue;
             }
             // The same post is a surer sign than being close in time, which can be true for two resets.
-            let post = Post { key: post_key(&event.url), by: event.source.clone() };
             let find = |sign: &dyn Fn(&Event) -> bool| {
                 self.events
                     .iter()
                     .position(|known| sign(known) && describes_same_reset(known, &event))
             };
             let place = find(&|known| same_link(known, &event))
-                .or_else(|| find(&|known| known.main.as_ref().is_some_and(|main| main.same(&post))))
+                .or_else(|| find(&|known| on_main_post(known, &event)))
                 .or_else(|| find(&|_| true));
             match place {
                 Some(place) => learn(&mut self.events[place], event),
@@ -232,7 +237,7 @@ impl State {
         }
         // Copied only now, with everything that the other trackers added.
         let mut fresh: Vec<Event> = added.into_iter().map(|i| self.events[i].clone()).collect();
-        self.events.sort_by_key(|event| std::cmp::Reverse(event.date));
+        self.events.sort_by_key(|event| Reverse(event.date));
         self.events.truncate(MAX_EVENTS);
 
         fresh.retain(|event| {
@@ -280,9 +285,9 @@ fn learn(known: &mut Event, report: Event) {
     let own = Post { key: post_key(&known.url), by: known.source.clone() };
     let post = Post { key: post_key(&report.url), by: report.source.clone() };
     // Another tracker may say more clearly that this post is about a reset to save.
-    if post.same(&own) && known.kind == Kind::Reset && report.kind == Kind::Saved {
+    if post.same(&own) && known.kind != report.kind && known.landed() && report.landed() {
         known.kind = Kind::Saved;
-        known.upgraded = true;
+        known.disputed = true;
     }
     // A post can also promise the next reset, which may have other plans and dates.
     if known.kind != report.kind {
@@ -304,7 +309,10 @@ fn learn(known: &mut Event, report: Event) {
         // Any deadline is better than none, and the one of the main post is the best. Trackers also
         // correct the one they gave, or withdraw it.
         let given = known.deadline_from.clone().unwrap_or_else(|| own.clone());
-        let trust = |from: &Post| (from.same(&main), from.same(&main) && from.by == main.by);
+        let trust = |from: &Post| {
+            let on_main = from.same(&main);
+            (on_main, on_main && from.by == main.by, Reverse(rank(&from.by)))
+        };
         let better = known.deadline().is_none() || trust(&post) > trust(&given);
         if (report.deadline().is_some() && better) || post == given {
             known.usable_until = report.usable_until;
@@ -329,10 +337,11 @@ fn describes_same_reset(known: &Event, new: &Event) -> bool {
         return false;
     }
     let apart = (known.date - new.date).abs();
-    let same_link = same_link(known, new) && apart <= SAME_LINK_WINDOW;
+    let same_link =
+        (same_link(known, new) || on_main_post(known, new)) && apart <= SAME_LINK_WINDOW;
     match (known.landed(), new.landed()) {
         (true, true) | (false, false) => {
-            let one_kind = known.kind == new.kind || known.upgraded;
+            let one_kind = known.kind == new.kind || known.disputed;
             let window = if one_kind { SAME_RESET_WINDOW } else { OTHER_KIND_WINDOW };
             same_link || apart <= window
         }
@@ -345,6 +354,11 @@ fn describes_same_reset(known: &Event, new: &Event) -> bool {
 
 fn same_link(one: &Event, other: &Event) -> bool {
     one.url.is_some() && one.url.as_deref().map(link_key) == other.url.as_deref().map(link_key)
+}
+
+fn on_main_post(known: &Event, new: &Event) -> bool {
+    let main = known.main.as_ref().and_then(|main| main.key.as_deref());
+    main.is_some() && main == new.url.as_deref().map(link_key)
 }
 
 fn post_key(url: &Option<String>) -> Option<String> {
@@ -383,7 +397,7 @@ mod tests {
             usable_until: None,
             deadline_from: None,
             main: None,
-            upgraded: false,
+            disputed: false,
             source: "test".into(),
         }
     }
@@ -769,6 +783,68 @@ mod tests {
         assert_eq!((state.events.len(), state.events[0].kind), (1, Saved));
         let landed = event(Codex, Saved, "2026-12-19T23:00:00Z", "https://x.com/a/status/3");
         assert!(state.absorb(vec![landed], at(NOW)).is_empty());
+    }
+
+    /// Whichever of the two trackers answers first. Version 1.0.1 may also have settled it already.
+    #[test]
+    fn trackers_that_disagree_on_the_kind_do_not_cause_a_second_notification() {
+        let mut saved = event(Codex, Saved, "2026-12-19T06:55:00Z", "https://x.com/a/status/1");
+        saved.source = SOURCES[0].name.into();
+        let mut normal = saved.clone();
+        normal.kind = Reset;
+        normal.source = SOURCES[1].name.into();
+        let done = event(Codex, Reset, "2026-12-19T17:00:00Z", "https://x.com/a/status/2");
+        let both = vec![saved.clone(), normal.clone()];
+        for first in [vec![saved], vec![normal], both.clone()] {
+            let mut state = running();
+            assert_eq!(state.absorb(first, at("2026-12-19T07:10:00Z")).len(), 1);
+            assert!(state.absorb(both.clone(), at("2026-12-19T07:20:00Z")).is_empty());
+            let all = [both.clone(), vec![done.clone()]].concat();
+            assert!(state.absorb(all, at("2026-12-19T17:10:00Z")).is_empty());
+            assert_eq!((state.events.len(), state.events[0].kind), (1, Saved));
+        }
+    }
+
+    #[test]
+    fn the_preferred_tracker_decides_between_two_deadlines() {
+        let reports: Vec<Event> =
+            [None, Some("2026-12-25T07:59:00Z"), Some("2027-01-20T08:00:00Z")]
+                .into_iter()
+                .zip(&SOURCES)
+                .map(|(until, tracker)| {
+                    let post = "https://x.com/a/status/1";
+                    let mut report = event(Claude, Saved, "2026-12-18T18:00:00Z", post);
+                    report.source = tracker.name.into();
+                    report.usable_until = until.map(at);
+                    report
+                })
+                .collect();
+        for missing in 0..3 {
+            let mut first = reports.clone();
+            first.remove(missing);
+            let mut state = running();
+            state.absorb(first, at(NOW));
+            for _ in 0..3 {
+                state.absorb(reports.clone(), at(NOW));
+                assert_eq!(state.events[0].deadline(), reports[1].usable_until);
+            }
+        }
+    }
+
+    /// Trackers have dated the same post up to three and a half hours apart.
+    #[test]
+    fn a_later_date_for_the_main_post_does_not_make_it_another_reset() {
+        let mut early = event(Codex, Saved, "2026-12-18T02:00:00Z", "https://x.com/a/status/1");
+        early.source = SOURCES[1].name.into();
+        let mut main = event(Codex, Saved, "2026-12-18T19:00:00Z", "https://x.com/a/status/2");
+        main.source = SOURCES[0].name.into();
+        let mut late = main.clone();
+        late.source = SOURCES[3].name.into();
+        late.date = at("2026-12-18T21:30:00Z");
+        let mut state = running();
+        assert_eq!(state.absorb(vec![main.clone(), early.clone()], at(NOW)).len(), 1);
+        assert!(state.absorb(vec![main, early, late], at(NOW)).is_empty());
+        assert_eq!(state.events.len(), 1);
     }
 
     #[test]

@@ -83,7 +83,7 @@ fn process(input: &str) -> Result<String, String> {
     let output = Output {
         working,
         total: SOURCES.len(),
-        notification: messages::news(&news).map(|toast| Notification {
+        notification: messages::news(&news, now).map(|toast| Notification {
             title: toast.title,
             body: toast.body,
             footer: toast.footer,
@@ -103,7 +103,7 @@ fn process(input: &str) -> Result<String, String> {
                 source: event.source.clone(),
                 url: event.url.clone(),
                 date: event.date.timestamp(),
-                usable_until: event.deadline().map(|until| until.timestamp()),
+                usable_until: event.open_deadline(now).map(|until| until.timestamp()),
                 some_plans: event.some_plans(),
                 listed_until: event.listed_until().map(|until| until.timestamp()),
             })

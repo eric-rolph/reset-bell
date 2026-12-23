@@ -113,12 +113,13 @@ fn check() -> Result<(), String> {
             Err(error) => println!("failed  {name}: {error}"),
         }
     }
-    state.absorb(events, chrono::Utc::now());
+    let now = chrono::Utc::now();
+    state.absorb(events, now);
     println!();
     for provider in Provider::ALL {
         match state.latest(provider) {
             Some(event) => {
-                let toast = messages::one(event);
+                let toast = messages::one(event, now);
                 println!("{}\n  {}\n  {}", toast.title, toast.body, toast.footer);
                 println!("  {}", toast.url.as_deref().unwrap_or("no link"));
             }
@@ -126,10 +127,10 @@ fn check() -> Result<(), String> {
         }
     }
     println!("\nSaved resets you may still have:");
-    for event in state.saved(chrono::Utc::now()) {
+    for event in state.saved(now) {
         println!(
             "  {}\n    {}",
-            messages::saved_line(event),
+            messages::saved_line(event, now),
             event.url.as_deref().unwrap_or("no link")
         );
     }

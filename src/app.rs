@@ -254,7 +254,8 @@ fn record(state: &mut State, results: Vec<SourceResult>) -> String {
     state.outage_reported = false;
     state.failed_checks = 0;
     let news = state.absorb(events, now);
-    let toast = if first_run { Some(messages::welcome(state, now)) } else { messages::news(&news) };
+    let toast =
+        if first_run { Some(messages::welcome(state, now)) } else { messages::news(&news, now) };
     if let Some(toast) = toast {
         notify(toast, state);
     }
@@ -388,27 +389,28 @@ impl Tray {
 
     /// Lists the saved resets that the user may still have. The app cannot know which ones are used.
     fn list_saved(&self, state: &State) {
-        let now: Vec<(String, Option<String>)> = state
-            .saved(Utc::now())
+        let now = Utc::now();
+        let lines: Vec<(String, Option<String>)> = state
+            .saved(now)
             .into_iter()
             // An "&" would underline the next letter. Two of them stand for one.
-            .map(|event| (messages::saved_line(event).replace('&', "&&"), event.url.clone()))
+            .map(|event| (messages::saved_line(event, now).replace('&', "&&"), event.url.clone()))
             .collect();
         // The menu may be open, so it is only touched when something is different.
-        if *self.listed.borrow() == now {
+        if *self.listed.borrow() == lines {
             return;
         }
         while self.saved.remove_at(0).is_some() {}
-        for (line, url) in &now {
+        for (line, url) in &lines {
             let id = format!("{SAVED_LINK}{}", url.as_deref().unwrap_or_default());
             let item = MenuItem::with_id(id, line, url.is_some(), None);
             if let Err(error) = self.saved.append(&item) {
                 eprintln!("cannot list a saved reset: {error}");
             }
         }
-        self.saved.set_text(saved_title(now.len()));
-        self.saved.set_enabled(!now.is_empty());
-        self.listed.replace(now);
+        self.saved.set_text(saved_title(lines.len()));
+        self.saved.set_enabled(!lines.is_empty());
+        self.listed.replace(lines);
     }
 
     fn refresh(&self, state: &State, status: &Status) {
