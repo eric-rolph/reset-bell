@@ -128,9 +128,17 @@ fn parse_entry(entry: roxmltree::Node, source: &Source) -> Option<Event> {
         url: safe_link(link),
         text: tidy(description),
         scope: narrow_scope(description),
+        part: part_from(title),
         usable_until,
         source: source.name.into(),
     })
+}
+
+/// "Fable" from a title like "Claude Code banked Fable-only reset". A plan is not a part of the limits.
+fn part_from(title: &str) -> Option<String> {
+    let part = title.split_whitespace().find_map(|word| word.strip_suffix("-only"))?;
+    let word = (2..=20).contains(&part.len()) && part.chars().all(|c| c.is_ascii_alphanumeric());
+    (word && !PLANS.contains(&part.to_lowercase().as_str())).then(|| part.to_owned())
 }
 
 /// Entries about products this app does not cover (Grok, Muse, ...) give `None`.
@@ -351,6 +359,23 @@ Scope: Pro, Max · Usable until: 2026-12-25T07:59:00.000Z · Source: @someone</d
             narrow_scope("Hi\n\nScope: all Plus, Pro and Business users · Source: @a").as_deref(),
             Some("Plus, Pro and Business users")
         );
+    }
+
+    #[test]
+    fn a_reset_of_a_part_of_the_limits_says_so() {
+        let part = |title: &str| part_from(title);
+        let title = "Claude Code banked Fable-only reset — Eligible Fable plans";
+        assert_eq!(part(title).as_deref(), Some("Fable"));
+        for whole in ["Claude Code reset — Max plans only", "Max-only reset", "-only", "<b>-only"]
+        {
+            assert_eq!(part(whole), None, "{whole}");
+        }
+        let xml = format!(
+            "<rss><channel><item><title>{title}</title><category>Banked Fable-only reset</category>\
+             <pubDate>Mon, 09 Nov 2026 19:21:45 GMT</pubDate></item></channel></rss>"
+        );
+        let event = parse(&xml, &SOURCES[4]).unwrap().remove(0);
+        assert_eq!(event.headline(), "Claude Code: saved Fable reset available");
     }
 
     #[test]

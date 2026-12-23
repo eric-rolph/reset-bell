@@ -125,5 +125,13 @@ fn check() -> Result<(), String> {
             None => println!("{}: no reset on record", provider.name()),
         }
     }
+    println!("\nSaved resets you may still have:");
+    for event in state.saved(chrono::Utc::now()) {
+        println!(
+            "  {}\n    {}",
+            messages::saved_line(event),
+            event.url.as_deref().unwrap_or("no link")
+        );
+    }
     if working == 0 { Err("no tracker could be reached".into()) } else { Ok(()) }
 }

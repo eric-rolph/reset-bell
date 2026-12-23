@@ -27,6 +27,8 @@ const OUTAGE_AFTER: chrono::Duration = chrono::Duration::hours(48);
 const OUTAGE_CHECKS: u32 = 12;
 /// How soon the menu notices that the user has allowed notifications.
 const NOTICE_EVERY: Duration = Duration::from_secs(10);
+/// The menu id of a saved reset is this and its link.
+const SAVED_LINK: &str = "saved ";
 const PRIVACY_POLICY: &str = "https://github.com/eric-rolph/reset-bell/blob/main/PRIVACY.md";
 
 /// To the thread that checks the trackers.
@@ -150,6 +152,9 @@ pub fn run(dir: PathBuf, from_notification: bool) -> Result<(), String> {
                         save(&dir, &state);
                     }
                     id => {
+                        if let Some(url) = id.strip_prefix(SAVED_LINK) {
+                            platform::open_url(url);
+                        }
                         for (provider, row) in &tray.providers {
                             if row.latest.id().as_ref() == id {
                                 if let Some(url) =
@@ -160,6 +165,7 @@ pub fn run(dir: PathBuf, from_notification: bool) -> Result<(), String> {
                             } else if row.enabled.id().as_ref() == id {
                                 *state.settings.provider_mut(*provider) = row.enabled.is_checked();
                                 save(&dir, &state);
+                                tray.list_saved(&state);
                             }
                         }
                     }
@@ -285,6 +291,7 @@ struct ProviderRow {
 
 struct Tray {
     icon: TrayIcon,
+    saved: Submenu,
     status: MenuItem,
     login: CheckMenuItem,
     sound: CheckMenuItem,
@@ -339,7 +346,9 @@ impl Tray {
         for (_, row) in &providers {
             menu.append(&row.latest)?;
         }
-        let items: [&dyn IsMenuItem; 11] = [
+        let saved = Submenu::new(saved_title(0), false);
+        let items: [&dyn IsMenuItem; 12] = [
+            &saved,
             &PredefinedMenuItem::separator(),
             &status,
             &MenuItem::with_id("check", "Check now", true, None),
@@ -360,7 +369,35 @@ impl Tray {
         #[cfg(not(target_os = "macos"))]
         let builder = builder.with_icon(tray_image()?);
         let icon = builder.build()?;
-        Ok(Tray { icon, status, login, sound, announced, providers })
+        Ok(Tray { icon, saved, status, login, sound, announced, providers })
+    }
+
+    /// Lists the saved resets that the user may still have. The app cannot know which ones are used.
+    fn list_saved(&self, state: &State) {
+        let saved = state.saved(Utc::now());
+        // An "&" would underline the next letter. Two of them stand for one.
+        let lines: Vec<String> =
+            saved.iter().map(|event| messages::saved_line(event).replace('&', "&&")).collect();
+        let shown: Vec<String> = self
+            .saved
+            .items()
+            .iter()
+            .filter_map(|item| item.as_menuitem().map(MenuItem::text))
+            .collect();
+        // The menu may be open, so it is only touched when something is different.
+        if lines == shown {
+            return;
+        }
+        while self.saved.remove_at(0).is_some() {}
+        for (event, line) in saved.iter().zip(lines) {
+            let id = format!("{SAVED_LINK}{}", event.url.as_deref().unwrap_or_default());
+            let item = MenuItem::with_id(id, line, event.url.is_some(), None);
+            if let Err(error) = self.saved.append(&item) {
+                eprintln!("cannot list a saved reset: {error}");
+            }
+        }
+        self.saved.set_text(saved_title(saved.len()));
+        self.saved.set_enabled(!saved.is_empty());
     }
 
     fn refresh(&self, state: &State, status: &Status) {
@@ -380,6 +417,14 @@ impl Tray {
             tooltip += &format!("\n{}: {}", provider.name(), day(event.date));
         }
         let _ = self.icon.set_tooltip(Some(tooltip));
+        self.list_saved(state);
+    }
+}
+
+fn saved_title(count: usize) -> String {
+    match count {
+        0 => "Saved resets you may still have: none".into(),
+        count => format!("Saved resets you may still have: {count}"),
     }
 }
 

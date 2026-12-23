@@ -7,6 +7,9 @@ use chrono::{DateTime, Local, Utc};
 /// Fits the four lines that Windows shows, where longer text is cut off in the middle of a word. Apple's
 /// banners have four lines in all, and the last one names the tracker.
 const MAX_BODY_CHARS: usize = if cfg!(target_vendor = "apple") { 110 } else { 150 };
+const MAX_LINES: usize = 4;
+/// About what fits next to the icon.
+const LINE_CHARS: usize = 45;
 
 const FOR_DETAILS: &str = if cfg!(any(target_os = "ios", target_os = "android")) {
     "Open the app for details"
@@ -39,12 +42,18 @@ pub fn news(events: &[Event]) -> Option<Toast> {
         [] => None,
         [event] => Some(one(event)),
         several => {
-            let lines: Vec<String> = several
-                .iter()
-                .rev()
-                .take(4)
-                .map(|event| format!("{} ({})", event.headline(), day(event.date)))
-                .collect();
+            let mut lines: Vec<String> = Vec::new();
+            let mut room = MAX_LINES;
+            for event in several.iter().rev() {
+                let plans = event.scope.as_ref().map(|s| format!(", for {s}")).unwrap_or_default();
+                let line = format!("{} ({}{plans})", event.headline(), day(event.date));
+                let height = line.chars().count().div_ceil(LINE_CHARS);
+                if height > room {
+                    break;
+                }
+                room -= height;
+                lines.push(line);
+            }
             let what =
                 if several.iter().all(Event::landed) { "new resets" } else { "reset updates" };
             Some(Toast {
@@ -64,7 +73,7 @@ pub fn one(event: &Event) -> Toast {
     if let Some(scope) = &event.scope {
         body += &format!("For {scope}. ");
     }
-    if let Some(until) = event.usable_until {
+    if let Some(until) = event.deadline() {
         body += &format!("Use it by {}. ", local_time(until));
     }
     body += &event.text;
@@ -86,26 +95,55 @@ pub fn one(event: &Event) -> Toast {
     }
 }
 
-/// The only notification of the first run. It also shows that notifications work.
-pub fn welcome(state: &State, now: DateTime<Utc>) -> Toast {
-    let claimable = state.claimable(now);
-    let mut lines = Vec::new();
-    for event in &claimable {
-        if let Some(until) = event.usable_until {
-            let name = event.provider.name();
-            lines.push(format!("{name} saved reset: use it by {}", local_time(until)));
+/// One line about a saved reset, for the menu.
+pub fn saved_line(event: &Event) -> String {
+    let plans = event.scope.as_ref().map(|scope| format!(" ({scope})")).unwrap_or_default();
+    saved_for_all(event) + &plans
+}
+
+fn saved_for_all(event: &Event) -> String {
+    let name = event.provider.name();
+    let part = event.part.as_ref().map(|part| format!(", {part} only")).unwrap_or_default();
+    match event.deadline() {
+        Some(until) => format!("{name}{part}: use it by {}", local_time(until)),
+        None => {
+            format!(
+                "{name}{part}: from {}, see your usage settings for the deadline",
+                day(event.date)
+            )
         }
     }
+}
+
+/// The only notification of the first run. It also shows that notifications work.
+pub fn welcome(state: &State, now: DateTime<Utc>) -> Toast {
+    let saved = state.saved(now);
     let latest: Vec<String> = Provider::ALL
         .iter()
         .filter_map(|p| state.latest(*p).map(|e| format!("{} {}", p.name(), day(e.date))))
         .collect();
-    lines.push(format!("Latest resets: {}", latest.join(", ")));
+    let latest = format!("Latest resets: {}", latest.join(", "));
+    let body = match saved[..] {
+        [] => latest,
+        [first, ref others @ ..] => {
+            let mut body = format!("Saved reset for {}", saved_for_all(first));
+            let rest = match others.len() {
+                0 => latest,
+                1 => "1 more saved reset is in the bell's menu".into(),
+                count => format!("{count} more saved resets are in the bell's menu"),
+            };
+            let room = MAX_BODY_CHARS.saturating_sub(body.chars().count() + rest.chars().count());
+            if let Some(scope) = &first.scope {
+                body += &format!(" ({})", shorten(scope, room.saturating_sub(4).max(20)));
+            }
+            format!("{body}\n{rest}")
+        }
+    };
     Toast {
         title: "Reset Bell is on".into(),
-        body: lines.join("\n"),
+        body,
         footer: "You will hear from it when limits are reset".into(),
-        url: match claimable[..] {
+        url: match saved[..] {
             [event] => event.url.clone(),
             _ => None,
         },
@@ -142,6 +180,7 @@ mod tests {
             url: Some("https://x.com/a/status/1".into()),
             text: "Enjoy.".into(),
             scope: None,
+            part: None,
             usable_until: None,
             source: "tracker.example".into(),
         }
@@ -169,6 +208,37 @@ mod tests {
     }
 
     #[test]
+    fn several_resets_name_their_plans_as_far_as_there_is_room() {
+        let mut saved = event(Provider::Claude, Kind::Saved);
+        saved.scope = Some("Pro, Max, Ultra, Team and seat-based Enterprise".into());
+        let codex = event(Provider::Codex, Kind::Reset);
+        let toast = news(&[codex.clone(), saved.clone()]).unwrap();
+        let (first, second) = toast.body.split_once('\n').unwrap();
+        assert!(first.starts_with("Claude Code: saved reset available (Dec "), "{first}");
+        assert!(first.ends_with(", for Pro, Max, Ultra, Team and seat-based Enterprise)"));
+        assert!(second.starts_with("Codex limits reset (Dec "), "{second}");
+        let full = news(&[codex, saved.clone(), saved]).unwrap();
+        assert_eq!((full.title.as_str(), full.body.lines().count()), ("3 new resets", 1));
+    }
+
+    #[test]
+    fn a_saved_reset_says_how_long_and_for_whom() {
+        let mut saved = event(Provider::Codex, Kind::Saved);
+        let no_deadline = saved_line(&saved);
+        assert!(no_deadline.starts_with("Codex: from Dec "), "{no_deadline}");
+        assert!(no_deadline.ends_with(", see your usage settings for the deadline"));
+        saved.scope = Some("Business teams".into());
+        saved.part = Some("Fable".into());
+        saved.usable_until = Some("2026-12-31T20:00:00Z".parse().unwrap());
+        let line = saved_line(&saved);
+        assert!(line.starts_with("Codex, Fable only: use it by "), "{line}");
+        assert!(line.ends_with("M (Business teams)"), "{line}");
+        // Not the end of something else that was announced in the same post.
+        saved.usable_until = Some("2027-02-28T08:00:00Z".parse().unwrap());
+        assert_eq!(one(&saved).body, "For Business teams. Enjoy.");
+    }
+
+    #[test]
     fn without_an_official_link_there_is_none() {
         let mut odd = event(Provider::Codex, Kind::Reset);
         odd.url = None;
@@ -189,8 +259,25 @@ mod tests {
         let mut state = State::default();
         assert!(state.absorb(vec![saved, event(Provider::Codex, Kind::Reset)], now).is_empty());
         let toast = welcome(&state, now);
-        assert!(toast.body.starts_with("Claude Code saved reset: use it by Dec 2"));
+        assert!(toast.body.starts_with("Saved reset for Claude Code: use it by Dec 2"));
         assert!(toast.body.contains("Codex Dec 19"), "{}", toast.body);
         assert_eq!(toast.url.as_deref(), Some("https://x.com/a/status/1"));
+    }
+
+    #[test]
+    fn welcome_has_room_for_one_saved_reset_and_counts_the_others() {
+        let now = "2026-12-20T00:00:00Z".parse().unwrap();
+        let mut saved = event(Provider::Claude, Kind::Saved);
+        saved.usable_until = Some("2026-12-25T07:59:00Z".parse().unwrap());
+        saved.scope = Some("Pro, Max, Ultra, Team and seat-based Enterprise".into());
+        let mut state = State::default();
+        state.absorb(vec![saved, event(Provider::Codex, Kind::Saved)], now);
+        let toast = welcome(&state, now);
+        assert!(toast.body.contains(" (Pro, Max, Ultra"), "{}", toast.body);
+        assert!(toast.body.ends_with(")\n1 more saved reset is in the bell's menu"));
+        assert_eq!(toast.url, None, "there is more than one announcement");
+        let height: usize =
+            toast.body.lines().map(|l| l.chars().count().div_ceil(LINE_CHARS)).sum();
+        assert!(height <= MAX_LINES, "{}", toast.body);
     }
 }

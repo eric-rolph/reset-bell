@@ -1,6 +1,6 @@
 // Finds something on screen by its text and clicks it with the mouse, like a user would.
 //   osascript -l JavaScript click.js menu             lists Reset Bell's menu
-//   osascript -l JavaScript click.js menu "Check now" clicks an item in it
+//   osascript -l JavaScript click.js menu "Check now" clicks an item in it, or lists what is in a submenu
 //   osascript -l JavaScript click.js banner "Test:" "$PWD/banner.png"
 //                                                     takes a picture, then clicks this notification
 ObjC.import('CoreGraphics')
@@ -20,7 +20,7 @@ const attempt = (get, otherwise) => {
   try { return get() ?? otherwise } catch { return otherwise }
 }
 
-function menu(system, wanted) {
+function menu(system, wanted, picture) {
   const app = system.processes.whose({ bundleIdentifier: 'io.github.eric-rolph.reset-bell' })[0]
   let icon
   // macOS sometimes needs a moment to answer right after a menu has closed.
@@ -32,16 +32,31 @@ function menu(system, wanted) {
   click(placeOf(icon))
   delay(1)
   const items = icon.menus[0].menuItems()
-  const lines = items.map(item => {
+  const describe = item => {
     const mark = attempt(() => item.attributes.byName('AXMenuItemMarkChar').value(), '')
     return `${mark ? '[x]' : '[ ]'} ${attempt(() => item.name(), '') || '---'}`
-  })
+  }
+  const lines = items.map(describe)
   const found = items.find((_, i) => wanted && lines[i].slice(4) === wanted)
   if (found) click(placeOf(found))
-  else system.keyCode(53) // Escape
+  const inside = found ? attempt(() => found.menus[0].menuItems(), []).map(describe) : []
+  if (inside.length) {
+    delay(1)
+    if (picture) screenshot(picture)
+    for (let i = 0; i < 2; i++) system.keyCode(53) // Escape, for the submenu and the menu
+    delay(0.5)
+    return inside.join('\n')
+  }
+  if (!found) system.keyCode(53)
   if (wanted && !found) throw new Error(`no "${wanted}" in:\n${lines.join('\n')}`)
   delay(0.5)
   return lines.join('\n')
+}
+
+function screenshot(file) {
+  const shell = Application.currentApplication()
+  shell.includeStandardAdditions = true
+  shell.doShellScript(`screencapture -x '${file}'`)
 }
 
 function banner(system, wanted, picture) {
@@ -58,8 +73,6 @@ function banner(system, wanted, picture) {
   const center = system.processes.whose({ bundleIdentifier: 'com.apple.notificationcenterui' })[0]
   // The desktop's widgets belong to the same program. Searching them can take longer than a banner stays.
   const banners = () => attempt(() => center.windows(), []).filter(w => attempt(() => w.name()) === 'Notification Center')
-  const shell = Application.currentApplication()
-  shell.includeStandardAdditions = true
   const start = Date.now()
   const seconds = () => ((Date.now() - start) / 1000).toFixed(1)
   while (Date.now() - start < 15000) {
@@ -75,7 +88,7 @@ function banner(system, wanted, picture) {
       place = attempt(() => placeOf(found))
     }
     if (place) {
-      if (picture) shell.doShellScript(`screencapture -x '${picture}'`)
+      if (picture) screenshot(picture)
       click(place)
       return `clicked "${wanted}" at ${place}, found after ${foundAfter} s, clicked after ${seconds()} s`
     }
@@ -86,5 +99,5 @@ function banner(system, wanted, picture) {
 
 function run([where, text, picture]) {
   const system = Application('System Events')
-  return where === 'menu' ? menu(system, text) : banner(system, text, picture)
+  return where === 'menu' ? menu(system, text, picture) : banner(system, text, picture)
 }

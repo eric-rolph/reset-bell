@@ -19,16 +19,20 @@ asks for an account or reads your usage.
 Click a notification to open the original announcement. If a reset is only for some plans, the
 notification says so first.
 
+The menu, or the first page on a phone, lists **every saved reset you may still have**: which plans
+it is for, if a tracker says so, and when to use it by. If no deadline is known, it stays listed for a
+month, because OpenAI's saved resets usually last 30 days. Reset Bell cannot see your account, so check
+your usage settings for what you really have.
+
 It is meant to be quiet. Notifications are silent unless you turn on sound, one check never gives
 more than one, and a newer one replaces the last one about the same product. Replaying the trackers'
 history from September to December 2026 gave 48 notifications in 16 weeks, and never more than 2 in
 a day. In the menu you can mute products, see their latest resets, and turn on **Start at login**.
 
-<img src="assets/menu-windows.png" width="377" alt="The Reset Bell menu on Windows: the latest reset for each product, Check now, Notify me about, Start at login, Send a test notification, Privacy policy and Quit.">
+<img src="assets/menu-windows.png" width="377" alt="The Reset Bell menu on Windows: the latest reset for each product, saved resets you may still have, Check now, Notify me about, Start at login, Send a test notification, Privacy policy and Quit.">
 
-On Windows and Mac, the first run sends one notification with the latest resets and any saved reset
-you can still use. The phone apps show these when you open them. After that you only hear about new
-ones.
+On Windows and Mac, the first run sends one notification, about the saved resets you may still have
+or the latest resets. After that you only hear about new ones.
 
 ## Install
 

@@ -28,13 +28,15 @@ data class Event(
     val headline: String,
     val text: String,
     val scope: String?,
+    val part: String?,
     val source: String,
     val url: String?,
     val date: Long,
     val usableUntil: Long?,
+    /** Only for a saved reset: until when to show it as one that the user may still have. */
+    val listedUntil: Long?,
 ) {
     val id get() = "$provider $kind $date"
-    fun usable(now: Long) = kind == "saved" && usableUntil != null && usableUntil > now
 }
 
 data class Message(val title: String, val body: String, val footer: String, val url: String?, val tag: String)
@@ -73,11 +75,12 @@ object Core {
     fun events(json: JSONArray): List<Event> = List(json.length()) { json.getJSONObject(it) }.map {
         Event(
             it.getString("provider"), it.getString("kind"), it.getString("headline"), it.getString("text"),
-            it.text("scope"), it.getString("source"), it.text("url"),
-            it.getLong("date") * 1000,
-            if (it.isNull("usable_until")) null else it.getLong("usable_until") * 1000,
+            it.text("scope"), it.text("part"), it.getString("source"), it.text("url"),
+            it.getLong("date") * 1000, it.time("usable_until"), it.time("listed_until"),
         )
     }
+
+    private fun JSONObject.time(key: String) = if (isNull(key)) null else getLong(key) * 1000
 
     private fun JSONObject.text(key: String) = if (isNull(key)) null else getString(key)
 

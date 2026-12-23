@@ -36,12 +36,46 @@ final class CheckerTests: XCTestCase {
         local.dateFormat = "MMM d, h:mm a"
         let until = local.string(from: Date(timeIntervalSince1970: 1_798_185_540))
         XCTAssertEqual(message?.body, "For Claude Max plans. Use it by \(until). Enjoy 🚀 “it”.")
-        XCTAssertTrue(second.events[0].usable(at: now))
-        XCTAssertFalse(second.events[0].usable(at: now.addingTimeInterval(5 * 86400)))
+        XCTAssertTrue(second.events[0].listed(at: now))
+        XCTAssertFalse(second.events[0].listed(at: now.addingTimeInterval(5 * 86400)))
 
         let third = Checker(file: file) { _ in body }
         let again = await third.check(now: now)
         XCTAssertNil(again)
+    }
+
+    func testASavedResetWithoutADeadlineIsListedForAMonth() async {
+        let now = Date(timeIntervalSince1970: 1_797_854_400)
+        let body = feed(1, "Mon, 14 Dec 2026 12:00:00 GMT")
+            .replacingOccurrences(of: " · Usable until: 2026-12-25T07:59:00.000Z", with: "")
+            .replacingOccurrences(of: "Banked", with: "Banked Fable-only")
+        let checker = Checker(file: file) { _ in body }
+        await checker.check(now: now)
+        let event = Checker(file: file) { _ in nil }.events[0]
+        XCTAssertEqual(event.part, "Fable")
+        XCTAssertEqual(event.scope, "Claude Max plans")
+        XCTAssertNil(event.usableUntil)
+        XCTAssertTrue(event.listed(at: now.addingTimeInterval(23 * 86400)))
+        XCTAssertFalse(event.listed(at: now.addingTimeInterval(25 * 86400)))
+    }
+
+    /// Version 1.0.1 did not know these two fields yet.
+    func testHistoryFromAnOlderVersionIsKept() async throws {
+        let now = Date(timeIntervalSince1970: 1_797_854_400)
+        let body = feed(1, "Mon, 14 Dec 2026 12:00:00 GMT")
+        let checker = Checker(file: file) { _ in body }
+        await checker.check(now: now)
+        var json = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
+        var events = json["events"] as! [[String: Any]]
+        XCTAssertNotNil(events[0].removeValue(forKey: "listedUntil"))
+        events[0].removeValue(forKey: "part")
+        json["events"] = events
+        try JSONSerialization.data(withJSONObject: json).write(to: file)
+        let updated = Checker(file: file) { _ in body }
+        XCTAssertEqual(updated.events.count, 1)
+        let message = await updated.check(now: now)
+        XCTAssertNil(message)
+        XCTAssertTrue(updated.events[0].listed(at: now))
     }
 
     func testOfflineKeepsWhatIsKnown() async {

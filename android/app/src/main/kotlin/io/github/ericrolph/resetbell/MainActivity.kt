@@ -233,9 +233,15 @@ private fun ProductCard(product: String, events: List<Event>, now: Long) = Panel
     // A promise is only of interest until the reset lands.
     val promise = events.firstOrNull()?.takeIf { it.kind == "announced" && now - it.date < 3 * DateUtils.DAY_IN_MILLIS }
     if (promise != null) LinkRow("A reset is on the way", null, promise.url)
-    val saved = events.firstOrNull { it.usable(now) }
-    if (saved?.usableUntil != null) {
-        LinkRow("Saved reset: use it by ${context.dateTime(saved.usableUntil)}", saved.scope?.let { "For $it" }, saved.url)
+    events.filter { it.listedUntil != null && it.listedUntil > now }.sortedBy { it.listedUntil }.forEach { saved ->
+        val name = saved.part?.let { "Saved $it reset" } ?: "Saved reset"
+        val plans = saved.scope?.let { "For $it" }
+        if (saved.usableUntil != null) {
+            LinkRow("$name: use it by ${context.dateTime(saved.usableUntil)}", plans, saved.url)
+        } else {
+            val detail = listOfNotNull(plans, "See your usage settings for the deadline").joinToString("\n")
+            LinkRow("$name from ${date(saved.date, "MMM d")}", detail, saved.url)
+        }
     }
     if (latest?.url != null) LinkRow("Read the announcement", null, latest.url)
 }
