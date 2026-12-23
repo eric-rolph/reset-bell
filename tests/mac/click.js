@@ -46,8 +46,11 @@ function menu(system, wanted, picture, isSubmenu) {
     delay(1.5)
     screenshot(picture)
     const inside = found.menus[0].menuItems().map(describe)
-    click(placeOf(icon)) // closes the menu
-    delay(0.5)
+    // The first one closes the submenu. A click on the icon would sometimes leave the menu open.
+    for (let i = 0; i < 2; i++) {
+      system.keyCode(53) // Escape
+      delay(0.5)
+    }
     return inside.join('\n')
   }
   if (found) click(placeOf(found))

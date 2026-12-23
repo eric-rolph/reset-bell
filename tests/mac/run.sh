@@ -51,9 +51,12 @@ echo "newest: $newest, here $local_time"
 grep -qF "$local_time" menu.txt
 saved=$(sed -n 's/^\[ \] \(Saved resets you may still have: .*\)/\1/p' menu.txt)
 test -n "$saved"
-if test "${saved##*: }" != none; then
-  osascript -l JavaScript tests/mac/click.js submenu "$saved" "$PWD/shots/saved.png" | tee saved.txt
-  test "$(grep -cE "use it by|some plans until|for the deadline" saved.txt)" -eq "${saved##*: }"
+# A submenu makes this the active app, for which macOS treats notifications differently. The one below
+# has to appear all the same.
+if test "${saved##*: }" = none; then saved="Notify me about"; fi
+osascript -l JavaScript tests/mac/click.js submenu "$saved" "$PWD/shots/submenu.png" | tee submenu.txt
+if test "$saved" != "Notify me about"; then
+  test "$(grep -cE "use it by|some plans until|for the deadline" submenu.txt)" -eq "${saved##*: }"
 fi
 for i in 1 2 3; do menu "Check now" > menu.txt; done
 sleep 6

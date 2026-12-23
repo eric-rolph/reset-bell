@@ -1,4 +1,5 @@
 use block2::{DynBlock, RcBlock};
+use chrono::Utc;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AnyThread, define_class, msg_send};
@@ -235,13 +236,24 @@ fn deliver(toast: &Toast) {
         // SAFETY: the keys and values are strings, which macOS can store.
         unsafe { content.setUserInfo(info.cast_unchecked()) };
     }
+    // Once a submenu was used, this is the active app, and macOS replaces a notification that is still in
+    // its list without showing the new one. So each one has its own name, and older ones are removed.
+    let id = format!("{} {}", toast.tag, Utc::now().timestamp_millis());
+    let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
+        &NSString::from_str(&id),
+        &content,
+        None,
+    );
+    let tag = toast.tag;
+    let clean = RcBlock::new(move |listed: NonNull<NSArray<UNNotification>>| {
+        // SAFETY: the system passes a valid array that outlives the callback.
+        let listed = unsafe { listed.as_ref() }.iter().map(|old| old.request().identifier());
+        let old: Vec<_> = listed.filter(|old| replaces(tag, &id, &old.to_string())).collect();
+        UNUserNotificationCenter::currentNotificationCenter()
+            .removeDeliveredNotificationsWithIdentifiers(&NSArray::from_retained_slice(&old));
+    });
     let center = UNUserNotificationCenter::currentNotificationCenter();
-    let tag = NSString::from_str(toast.tag);
-    // Using a submenu makes this the active app. From then on macOS would replace a notification that is
-    // still in its list without showing the new one.
-    center.removeDeliveredNotificationsWithIdentifiers(&NSArray::from_slice(&[&*tag]));
-    let request =
-        UNNotificationRequest::requestWithIdentifier_content_trigger(&tag, &content, None);
+    center.getDeliveredNotificationsWithCompletionHandler(&clean);
     let added = RcBlock::new(move |error: *mut NSError| {
         if error.is_null() {
             eprintln!("notification delivered: {title}");
@@ -252,6 +264,11 @@ fn deliver(toast: &Toast) {
         UNFINISHED.fetch_sub(1, Ordering::SeqCst);
     });
     center.addNotificationRequest_withCompletionHandler(&request, Some(&added));
+}
+
+/// Whether the notification `new` takes the place of `old`. Version 1.0.1 used the tag alone as the name.
+fn replaces(tag: &str, new: &str, old: &str) -> bool {
+    old != new && old.split(' ').next() == Some(tag)
 }
 
 pub fn open_url(url: &str) {
@@ -291,4 +308,19 @@ pub fn set_start_at_login(enabled: bool) -> Result<()> {
         return Err("Allow Reset Bell in System Settings > General > Login Items.".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::replaces;
+
+    #[test]
+    fn a_notification_only_replaces_older_ones_of_its_kind() {
+        let new = "codex 1797854400000";
+        assert!(replaces("codex", new, "codex 1797249600000"));
+        assert!(replaces("codex", new, "codex"));
+        assert!(!replaces("codex", new, new));
+        assert!(!replaces("codex", new, "codex-saved 1797249600000"));
+        assert!(!replaces("codex", new, "claude 1797249600000"));
+    }
 }
