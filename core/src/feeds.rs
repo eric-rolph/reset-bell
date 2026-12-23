@@ -131,8 +131,9 @@ fn parse_entry(entry: roxmltree::Node, source: &Source) -> Option<Event> {
         scope: narrow_scope(description),
         part: part_from(title),
         usable_until,
-        deadline_by: None,
-        some_plans: false,
+        deadline_from: None,
+        main: None,
+        upgraded: false,
         source: source.name.into(),
     })
 }

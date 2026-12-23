@@ -1,5 +1,6 @@
 //! Reset events, how reports of the same reset are merged, and what is worth a notification.
 
+use crate::feeds::SOURCES;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -55,6 +56,20 @@ pub enum Kind {
     Announced,
 }
 
+/// A post as one tracker reported it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Post {
+    /// See `link_key`. Without a link, nobody can tell whether two reports are about the same post.
+    pub key: Option<String>,
+    pub by: String,
+}
+
+impl Post {
+    fn same(&self, other: &Post) -> bool {
+        self == other || (self.key.is_some() && self.key == other.key)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Event {
     pub provider: Provider,
@@ -70,12 +85,15 @@ pub struct Event {
     pub part: Option<String>,
     /// As a tracker gave it. `deadline` is the one to show.
     pub usable_until: Option<DateTime<Utc>>,
-    /// The tracker that gave `usable_until`, if it was not `source`.
+    /// Where `usable_until` is from, if not from `source` and `url`.
     #[serde(default)]
-    pub deadline_by: Option<String>,
-    /// `usable_until` is from another post about this reset, so it may not hold for all plans.
+    pub deadline_from: Option<Post>,
+    /// The post that says what this saved reset is about, if a more preferred tracker than `source` gave it.
     #[serde(default)]
-    pub some_plans: bool,
+    pub main: Option<Post>,
+    /// First known as a normal reset, until another tracker said that it is one to save.
+    #[serde(default)]
+    pub upgraded: bool,
     /// Host name of the tracker that reported it.
     pub source: String,
 }
@@ -94,9 +112,22 @@ impl Event {
         })
     }
 
+    /// Whether the deadline is from another post than the main one. It may not hold for all plans then.
+    pub fn some_plans(&self) -> bool {
+        let own = Post { key: post_key(&self.url), by: self.source.clone() };
+        let from = self.deadline_from.as_ref().unwrap_or(&own);
+        self.deadline().is_some() && !from.same(self.main.as_ref().unwrap_or(&own))
+    }
+
     /// Until when a saved reset is listed as one that the user may still have. `None` for other events.
     pub fn listed_until(&self) -> Option<DateTime<Utc>> {
-        (self.kind == Kind::Saved).then(|| self.deadline().unwrap_or(self.date + SAVED_LASTS))
+        let usual = self.date + SAVED_LASTS;
+        (self.kind == Kind::Saved).then(|| match self.deadline() {
+            None => usual,
+            // Other plans may have more time.
+            Some(until) if self.some_plans() => until.max(usual),
+            Some(until) => until,
+        })
     }
 
     fn may_be_usable(&self, now: DateTime<Utc>) -> bool {
@@ -175,13 +206,24 @@ impl State {
         // first, so that a later confirmation does not count as the time of the reset and hide the next
         // one. Within an hour the order stays as it is: the preferred source first.
         incoming.sort_by_key(|event| (!event.landed(), event.date.timestamp().div_euclid(3600)));
+        complete(&mut incoming);
         let mut added = Vec::new();
         for event in incoming {
             if event.date > now + CLOCK_SKEW {
                 continue;
             }
-            match self.events.iter_mut().find(|known| describes_same_reset(known, &event)) {
-                Some(known) => learn(known, event),
+            // The same post is a surer sign than being close in time, which can be true for two resets.
+            let post = Post { key: post_key(&event.url), by: event.source.clone() };
+            let find = |sign: &dyn Fn(&Event) -> bool| {
+                self.events
+                    .iter()
+                    .position(|known| sign(known) && describes_same_reset(known, &event))
+            };
+            let place = find(&|known| same_link(known, &event))
+                .or_else(|| find(&|known| known.main.as_ref().is_some_and(|main| main.same(&post))))
+                .or_else(|| find(&|_| true));
+            match place {
+                Some(place) => learn(&mut self.events[place], event),
                 None => {
                     added.push(self.events.len());
                     self.events.push(event);
@@ -219,36 +261,67 @@ impl State {
     }
 }
 
+/// A tracker can list a post twice and give the deadline only once. The other entry does not withdraw it.
+fn complete(incoming: &mut [Event]) {
+    let dated: Vec<Event> =
+        incoming.iter().filter(|event| event.usable_until.is_some()).cloned().collect();
+    for event in incoming.iter_mut().filter(|event| event.usable_until.is_none()) {
+        let twin = dated.iter().find(|twin| {
+            (&twin.source, twin.kind) == (&event.source, event.kind)
+                && same_link(twin, event)
+                && describes_same_reset(twin, event)
+        });
+        event.usable_until = twin.and_then(|twin| twin.usable_until);
+    }
+}
+
 /// Adds what another report of the same reset says to the one that is known.
 fn learn(known: &mut Event, report: Event) {
-    let same_post = same_link(known, &report);
-    let own = known.source == report.source;
-    let by = (!own).then(|| report.source.clone());
+    let own = Post { key: post_key(&known.url), by: known.source.clone() };
+    let post = Post { key: post_key(&report.url), by: report.source.clone() };
     // Another tracker may say more clearly that this post is about a reset to save.
-    if same_post && known.kind == Kind::Reset && report.kind == Kind::Saved {
+    if post.same(&own) && known.kind == Kind::Reset && report.kind == Kind::Saved {
         known.kind = Kind::Saved;
+        known.upgraded = true;
     }
     // A post can also promise the next reset, which may have other plans and dates.
-    let same = same_post && known.kind == report.kind;
+    if known.kind != report.kind {
+        return;
+    }
+    // Which post was seen first is chance. What the reset is about is up to the most preferred tracker,
+    // and if that lists several posts about it, to the first one.
+    let mut main = known.main.clone().unwrap_or_else(|| own.clone());
+    let preferred = rank(&post.by) < rank(&main.by) || (post.by == main.by && post.same(&own));
+    if known.kind == Kind::Saved && preferred {
+        if !post.same(&main) {
+            known.scope = None;
+            known.part = None;
+        }
+        main = post.clone();
+        known.main = (main != own).then(|| main.clone());
+    }
     if known.kind == Kind::Saved {
-        // Any deadline is better than none, and one from the same post is better than one from another.
-        // Trackers also correct the one they gave, or withdraw it.
-        let stated = report.deadline().is_some();
-        let better = known.deadline().is_none() || (same && (known.some_plans || own));
-        let corrected = same && !known.some_plans && known.deadline_by == by;
-        if (stated && better) || corrected {
+        // Any deadline is better than none, and the one of the main post is the best. Trackers also
+        // correct the one they gave, or withdraw it.
+        let given = known.deadline_from.clone().unwrap_or_else(|| own.clone());
+        let trust = |from: &Post| (from.same(&main), from.same(&main) && from.by == main.by);
+        let better = known.deadline().is_none() || trust(&post) > trust(&given);
+        if (report.deadline().is_some() && better) || post == given {
             known.usable_until = report.usable_until;
-            known.deadline_by = by;
-            known.some_plans = stated && !same_post;
+            known.deadline_from = (post != own).then(|| post.clone());
         }
     }
-    // Only one of them may name the plans. Two posts can be about different plans.
-    if same {
-        if report.scope.is_some() && (own || known.scope.is_none()) {
+    // Only the main post may name the plans. Two posts can be about different plans.
+    if post.same(&main) {
+        if report.scope.is_some() && (post.by == main.by || known.scope.is_none()) {
             known.scope = report.scope;
         }
         known.part = known.part.take().or(report.part);
     }
+}
+
+fn rank(tracker: &str) -> usize {
+    SOURCES.iter().position(|source| source.name == tracker).unwrap_or(SOURCES.len())
 }
 
 fn describes_same_reset(known: &Event, new: &Event) -> bool {
@@ -259,7 +332,8 @@ fn describes_same_reset(known: &Event, new: &Event) -> bool {
     let same_link = same_link(known, new) && apart <= SAME_LINK_WINDOW;
     match (known.landed(), new.landed()) {
         (true, true) | (false, false) => {
-            let window = if known.kind == new.kind { SAME_RESET_WINDOW } else { OTHER_KIND_WINDOW };
+            let one_kind = known.kind == new.kind || known.upgraded;
+            let window = if one_kind { SAME_RESET_WINDOW } else { OTHER_KIND_WINDOW };
             same_link || apart <= window
         }
         // The promised reset has already landed, so the promise is no longer news.
@@ -271,6 +345,10 @@ fn describes_same_reset(known: &Event, new: &Event) -> bool {
 
 fn same_link(one: &Event, other: &Event) -> bool {
     one.url.is_some() && one.url.as_deref().map(link_key) == other.url.as_deref().map(link_key)
+}
+
+fn post_key(url: &Option<String>) -> Option<String> {
+    url.as_deref().map(|url| link_key(url).into())
 }
 
 /// Trackers link the same X post in different ways (x.com, twitter.com, tracking parameters),
@@ -303,8 +381,9 @@ mod tests {
             scope: None,
             part: None,
             usable_until: None,
-            deadline_by: None,
-            some_plans: false,
+            deadline_from: None,
+            main: None,
+            upgraded: false,
             source: "test".into(),
         }
     }
@@ -567,14 +646,13 @@ mod tests {
         let mut state = running();
         let new = state.absorb(vec![everyone.clone(), ultra.clone()], at(NOW));
         assert_eq!(new.len(), 1);
-        assert!(new[0].some_plans && new[0].deadline() == ultra.usable_until);
+        assert!(new[0].some_plans() && new[0].deadline() == ultra.usable_until);
         let learned = state.events.clone();
         state.absorb(vec![ultra.clone(), everyone.clone()], at(NOW));
         assert_eq!(state.events, learned, "the same on every check");
 
         // Version 1.0.1 kept such a deadline as if it were the first tracker's own.
-        state.events[0].deadline_by = None;
-        state.events[0].some_plans = false;
+        state.events[0].deadline_from = None;
         state.absorb(vec![everyone.clone(), ultra.clone()], at(NOW));
         assert_eq!(state.events, learned);
 
@@ -583,11 +661,114 @@ mod tests {
         exact.source = "third".into();
         exact.usable_until = Some(at("2026-12-25T07:59:00Z"));
         state.absorb(vec![everyone.clone(), ultra.clone(), exact.clone()], at(NOW));
-        assert!(!state.events[0].some_plans && state.events[0].deadline() == exact.usable_until);
+        assert!(!state.events[0].some_plans() && state.events[0].deadline() == exact.usable_until);
         // And corrects it.
         exact.usable_until = Some(at("2026-12-26T07:59:00Z"));
         state.absorb(vec![everyone, ultra, exact.clone()], at(NOW));
         assert_eq!(state.events[0].deadline(), exact.usable_until);
+    }
+
+    /// The saved Fable reset of November 9, 2026: one post for all paid plans, and one 17 minutes earlier
+    /// for two plans that got longer.
+    #[test]
+    fn it_does_not_matter_which_post_is_seen_first() {
+        let mut longer = event(Claude, Saved, "2026-11-09T19:04:00Z", "https://x.com/a/status/1");
+        longer.source = SOURCES[1].name.into();
+        longer.scope = Some("Ultra and Team Premium".into());
+        longer.usable_until = Some(at("2027-03-09T07:59:00Z"));
+        let mut all = event(Claude, Saved, "2026-11-09T19:21:00Z", "https://x.com/a/status/2");
+        all.source = SOURCES[0].name.into();
+        all.scope = Some("paid subscribers".into());
+        all.part = Some("Fable".into());
+        let mut copy = longer.clone();
+        copy.source = SOURCES[2].name.into();
+        for first in [&longer, &all] {
+            let mut state = running();
+            assert_eq!(state.absorb(vec![first.clone()], at("2026-11-09T19:30:00Z")).len(), 1);
+            for _ in 0..3 {
+                let again = vec![all.clone(), longer.clone(), copy.clone()];
+                assert!(state.absorb(again, at(NOW)).is_empty());
+                let [known] = &state.events[..] else { panic!("one reset") };
+                assert_eq!((&known.scope, &known.part), (&all.scope, &all.part));
+                assert_eq!(known.deadline(), longer.usable_until);
+                assert!(known.some_plans());
+            }
+        }
+        // The most preferred tracker gives a date for all plans in its own post.
+        let mut state = running();
+        state.absorb(vec![longer.clone()], at(NOW));
+        all.usable_until = longer.usable_until;
+        state.absorb(vec![all, longer.clone()], at(NOW));
+        assert!(!state.events[0].some_plans() && state.events[0].deadline().is_some());
+    }
+
+    #[test]
+    fn a_deadline_for_some_plans_can_change_and_does_not_end_it_for_all() {
+        let everyone = event(Claude, Saved, "2026-12-08T18:00:00Z", "https://x.com/a/status/1");
+        let mut pro = event(Claude, Saved, "2026-12-08T18:30:00Z", "https://x.com/a/status/2");
+        pro.usable_until = Some(at("2026-12-17T07:59:00Z"));
+        let new = running().absorb(vec![everyone.clone(), pro.clone()], at(NOW));
+        assert_eq!(new.len(), 1, "still news for the other plans");
+        let mut state = running();
+        state.absorb(vec![everyone.clone(), pro.clone()], at("2026-12-09T00:00:00Z"));
+        assert_eq!(state.saved(at(NOW)).len(), 1, "still there for the other plans");
+        assert!(state.saved(at("2027-01-09T00:00:00Z")).is_empty());
+
+        for until in [Some(at("2027-02-01T07:59:00Z")), None] {
+            pro.usable_until = until;
+            state.absorb(vec![everyone.clone(), pro.clone()], at(NOW));
+            assert_eq!(state.events[0].deadline(), until);
+        }
+    }
+
+    #[test]
+    fn a_post_listed_twice_keeps_its_deadline() {
+        let post = "https://x.com/a/status/1";
+        let mut dated = event(Claude, Saved, "2026-12-18T18:00:00Z", post);
+        dated.usable_until = Some(at("2026-12-29T07:59:00Z"));
+        let landed = event(Claude, Saved, "2026-12-18T20:00:00Z", post);
+        let mut state = running();
+        let new = state.absorb(vec![landed.clone(), dated.clone()], at(NOW));
+        assert_eq!((new.len(), new[0].deadline()), (1, dated.usable_until));
+        let known = state.events.clone();
+        state.absorb(vec![dated.clone(), landed.clone()], at(NOW));
+        assert_eq!(state.events, known);
+        dated.usable_until = None;
+        state.absorb(vec![dated, landed], at(NOW));
+        assert_eq!(state.events[0].deadline(), None, "withdrawn");
+    }
+
+    #[test]
+    fn a_report_goes_to_the_reset_of_its_own_post() {
+        let one = event(Codex, Saved, "2026-12-18T04:00:00Z", "https://x.com/a/status/1");
+        let two = event(Codex, Saved, "2026-12-19T01:00:00Z", "https://x.com/a/status/2");
+        let mut state = running();
+        assert_eq!(state.absorb(vec![one.clone(), two], at(NOW)).len(), 2);
+        let mut exact = one;
+        exact.source = "second".into();
+        exact.usable_until = Some(at("2026-12-28T00:00:00Z"));
+        exact.date = at("2026-12-18T10:00:00Z");
+        state.absorb(vec![exact.clone()], at(NOW));
+        assert_eq!(state.events[0].deadline(), None);
+        assert_eq!(state.events[1].deadline(), exact.usable_until);
+        assert!(!state.events[1].some_plans());
+    }
+
+    /// Codex, October 22, 2026, if a tracker had then called the first post a saved reset.
+    #[test]
+    fn a_confirmation_stays_one_when_the_reset_turns_out_to_be_saved() {
+        let mut state = running();
+        let first = event(Codex, Reset, "2026-12-19T06:55:00Z", "https://x.com/a/status/1");
+        let done = event(Codex, Reset, "2026-12-19T17:00:00Z", "https://x.com/a/status/2");
+        let known = vec![first.clone(), done];
+        assert_eq!(state.absorb(known.clone(), at("2026-12-19T17:10:00Z")).len(), 1);
+        let mut saved = first;
+        saved.kind = Saved;
+        saved.source = "second".into();
+        assert!(state.absorb([known, vec![saved]].concat(), at(NOW)).is_empty());
+        assert_eq!((state.events.len(), state.events[0].kind), (1, Saved));
+        let landed = event(Codex, Saved, "2026-12-19T23:00:00Z", "https://x.com/a/status/3");
+        assert!(state.absorb(vec![landed], at(NOW)).is_empty());
     }
 
     #[test]

@@ -104,7 +104,7 @@ fn process(input: &str) -> Result<String, String> {
                 url: event.url.clone(),
                 date: event.date.timestamp(),
                 usable_until: event.deadline().map(|until| until.timestamp()),
-                some_plans: event.some_plans,
+                some_plans: event.some_plans(),
                 listed_until: event.listed_until().map(|until| until.timestamp()),
             })
             .collect(),

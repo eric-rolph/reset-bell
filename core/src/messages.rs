@@ -5,9 +5,10 @@ use crate::model::{Event, Kind, Provider, State};
 use chrono::{DateTime, Local, Utc};
 
 /// Fits the four lines that Windows shows, where longer text is cut off in the middle of a word. Apple's
-/// banners have four lines in all, and the last one names the tracker.
+/// banners have four lines in all, and the last one is the footer.
 const MAX_BODY_CHARS: usize = if cfg!(target_vendor = "apple") { 110 } else { 150 };
 const MAX_LINES: usize = 4;
+const LINES_BEFORE_FOOTER: usize = if cfg!(target_vendor = "apple") { 3 } else { 4 };
 /// About what fits next to the icon.
 const LINE_CHARS: usize = 45;
 
@@ -43,13 +44,15 @@ pub fn news(events: &[Event]) -> Option<Toast> {
         [event] => Some(one(event)),
         several => {
             let mut lines: Vec<String> = Vec::new();
-            let mut room = MAX_LINES;
+            let mut room = LINES_BEFORE_FOOTER;
             let shown = several.len().min(MAX_LINES);
             for (event, others) in several.iter().rev().zip((0..shown).rev()) {
                 let what = event.headline();
+                // Every line without plans fits in one row then.
+                let what = what.strip_suffix(" available").unwrap_or(&what);
                 let when = day(event.date);
                 let mut line = format!("{what} ({when})");
-                room -= 1;
+                room = room.saturating_sub(1);
                 // The plans too, if every other reset still gets its line.
                 if let Some(scope) = &event.scope {
                     let full = format!("{what} ({when}, for {scope})");
@@ -81,7 +84,7 @@ pub fn one(event: &Event) -> Toast {
         body += &format!("For {scope}. ");
     }
     if let Some(until) = event.deadline() {
-        let use_it = if event.some_plans { "Some plans can use it until" } else { "Use it by" };
+        let use_it = if event.some_plans() { "Some plans can use it until" } else { "Use it by" };
         body += &format!("{use_it} {}. ", local_time(until));
     }
     body += &event.text;
@@ -112,7 +115,7 @@ pub fn saved_line(event: &Event) -> String {
 
 fn usable(event: &Event) -> String {
     match event.deadline() {
-        Some(until) if event.some_plans => format!("some plans until {}", local_time(until)),
+        Some(until) if event.some_plans() => format!("some plans until {}", local_time(until)),
         Some(until) => format!("use it by {}", local_time(until)),
         None => format!("from {}, see your usage settings for the deadline", day(event.date)),
     }
@@ -177,6 +180,7 @@ pub fn sample() -> Toast {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Post;
 
     fn event(provider: Provider, kind: Kind) -> Event {
         Event {
@@ -188,8 +192,9 @@ mod tests {
             scope: None,
             part: None,
             usable_until: None,
-            deadline_by: None,
-            some_plans: false,
+            deadline_from: None,
+            main: None,
+            upgraded: false,
             source: "tracker.example".into(),
         }
     }
@@ -222,12 +227,28 @@ mod tests {
         let codex = event(Provider::Codex, Kind::Reset);
         let toast = news(&[codex.clone(), saved.clone()]).unwrap();
         let (first, second) = toast.body.split_once('\n').unwrap();
-        assert!(first.starts_with("Claude Code: saved reset available (Dec "), "{first}");
+        assert!(first.starts_with("Claude Code: saved reset (Dec "), "{first}");
         assert!(first.ends_with(", for Pro, Max, Ultra, Team and seat-based Enterprise)"));
         assert!(second.starts_with("Codex limits reset (Dec "), "{second}");
         let full = news(&[codex, saved.clone(), saved.clone(), saved]).unwrap();
         assert_eq!((full.title.as_str(), full.body.lines().count()), ("4 new resets", 4));
         assert!(!full.body.contains("Pro"), "no reset is left out for the plans of another");
+    }
+
+    #[test]
+    fn the_footer_stays_visible_under_a_few_resets() {
+        let mut fable = event(Provider::Claude, Kind::Saved);
+        fable.part = Some("Fable".into());
+        fable.scope = Some("paid subscribers, more for longer tenure".into());
+        let mut saved = event(Provider::Claude, Kind::Saved);
+        saved.scope = Some("Pro, Max, Ultra, Team and seat-based Enterprise".into());
+        for others in 1..=2 {
+            let mut all = vec![fable.clone(); others];
+            all.push(saved.clone());
+            let body = news(&all).unwrap().body;
+            let rows: usize = body.lines().map(|l| l.chars().count().div_ceil(LINE_CHARS)).sum();
+            assert!(rows <= LINES_BEFORE_FOOTER && body.lines().count() == all.len(), "{body}");
+        }
     }
 
     #[test]
@@ -242,7 +263,7 @@ mod tests {
         let line = saved_line(&saved);
         assert!(line.starts_with("Codex, Fable reset: use it by "), "{line}");
         assert!(line.ends_with("M (Business teams)"), "{line}");
-        saved.some_plans = true;
+        saved.deadline_from = Some(Post { key: Some("2".into()), by: "another.example".into() });
         assert!(saved_line(&saved).starts_with("Codex, Fable reset: some plans until "));
         assert!(one(&saved).body.starts_with("For Business teams. Some plans can use it until "));
         // Not the end of something else that was announced in the same post.
