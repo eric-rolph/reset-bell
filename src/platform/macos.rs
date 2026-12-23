@@ -236,8 +236,8 @@ fn deliver(toast: &Toast) {
         // SAFETY: the keys and values are strings, which macOS can store.
         unsafe { content.setUserInfo(info.cast_unchecked()) };
     }
-    // Once a submenu was used, this is the active app, and macOS replaces a notification that is still in
-    // its list without showing the new one. So each one has its own name, and older ones are removed.
+    // If this happens to be the active app, macOS replaces a notification that is still in its list
+    // without showing the new one. So each one has its own name, and older ones are removed.
     let id = format!("{} {}", toast.tag, Utc::now().timestamp_millis());
     let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
         &NSString::from_str(&id),

@@ -45,8 +45,10 @@ function menu(system, wanted, picture, isSubmenu) {
     point(placeOf(found), [$.kCGEventMouseMoved])
     delay(1.5)
     screenshot(picture)
+    // Its lines can be read even when it is closed.
+    if (openMenus() < 2) throw new Error('the menu has closed by itself')
     const inside = found.menus[0].menuItems().map(describe)
-    // The first one closes the submenu. A click on the icon would sometimes leave the menu open.
+    // The first one closes the submenu.
     for (let i = 0; i < 2; i++) {
       system.keyCode(53) // Escape
       delay(0.5)
@@ -60,10 +62,16 @@ function menu(system, wanted, picture, isSubmenu) {
   return lines.join('\n')
 }
 
+function openMenus() {
+  const onScreen = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0)))
+  const isMenu = window => window.kCGWindowOwnerName === 'Reset Bell' && window.kCGWindowLayer === $.CGWindowLevelForKey($.kCGPopUpMenuWindowLevelKey)
+  return onScreen.filter(isMenu).length
+}
+
 function screenshot(file) {
   const shell = Application.currentApplication()
   shell.includeStandardAdditions = true
-  shell.doShellScript(`screencapture -x '${file}'`)
+  shell.doShellScript(`screencapture -x '${file}' || true`)
 }
 
 function banner(system, wanted, picture) {

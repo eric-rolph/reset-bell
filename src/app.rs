@@ -72,6 +72,9 @@ pub fn run(dir: PathBuf, from_notification: bool) -> Result<(), String> {
     {
         use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
         event_loop.set_activation_policy(ActivationPolicy::Accessory);
+        // Otherwise it would come to the front at login, and because macOS puts that off until the first
+        // submenu opens, the menu would close by itself then.
+        event_loop.set_activate_ignoring_other_apps(false);
     }
 
     let proxy = event_loop.create_proxy();
