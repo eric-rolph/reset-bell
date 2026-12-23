@@ -220,6 +220,7 @@ mod tests {
         input["feeds"] = json!([feed.replace("Enjoy.", until)]);
         let event = &call(&input).unwrap()["events"][0];
         assert_eq!(event["usable_until"], landed + 6 * day);
+        assert_eq!(event["some_plans"], false);
         assert_eq!(event["listed_until"], landed + 6 * day);
     }
 
