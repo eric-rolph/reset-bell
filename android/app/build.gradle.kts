@@ -11,8 +11,8 @@ android {
         applicationId = "io.github.ericrolph.resetbell"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // The processors that android/build-core.sh builds the core for. With code for any other in it,
         // the app would install there and then crash.
