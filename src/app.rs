@@ -5,6 +5,7 @@ use crate::{platform, store};
 use chrono::{DateTime, Utc};
 use reset_bell_core::messages::{self, Toast, day, local_time, problem};
 use reset_bell_core::model::{Provider, State};
+use std::cell::RefCell;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -27,6 +28,8 @@ const OUTAGE_AFTER: chrono::Duration = chrono::Duration::hours(48);
 const OUTAGE_CHECKS: u32 = 12;
 /// How soon the menu notices that the user has allowed notifications.
 const NOTICE_EVERY: Duration = Duration::from_secs(10);
+/// The menu id of a saved reset is this and its link.
+const SAVED_LINK: &str = "saved ";
 const PRIVACY_POLICY: &str = "https://github.com/eric-rolph/reset-bell/blob/main/PRIVACY.md";
 
 /// To the thread that checks the trackers.
@@ -69,6 +72,9 @@ pub fn run(dir: PathBuf, from_notification: bool) -> Result<(), String> {
     {
         use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
         event_loop.set_activation_policy(ActivationPolicy::Accessory);
+        // Otherwise it would come to the front at login, and because macOS puts that off until the first
+        // submenu opens, the menu would close by itself then.
+        event_loop.set_activate_ignoring_other_apps(false);
     }
 
     let proxy = event_loop.create_proxy();
@@ -150,6 +156,9 @@ pub fn run(dir: PathBuf, from_notification: bool) -> Result<(), String> {
                         save(&dir, &state);
                     }
                     id => {
+                        if let Some(url) = id.strip_prefix(SAVED_LINK) {
+                            platform::open_url(url);
+                        }
                         for (provider, row) in &tray.providers {
                             if row.latest.id().as_ref() == id {
                                 if let Some(url) =
@@ -245,7 +254,8 @@ fn record(state: &mut State, results: Vec<SourceResult>) -> String {
     state.outage_reported = false;
     state.failed_checks = 0;
     let news = state.absorb(events, now);
-    let toast = if first_run { Some(messages::welcome(state, now)) } else { messages::news(&news) };
+    let toast =
+        if first_run { Some(messages::welcome(state, now)) } else { messages::news(&news, now) };
     if let Some(toast) = toast {
         notify(toast, state);
     }
@@ -285,6 +295,9 @@ struct ProviderRow {
 
 struct Tray {
     icon: TrayIcon,
+    saved: Submenu,
+    /// The text and link of each line in it.
+    listed: RefCell<Vec<(String, Option<String>)>>,
     status: MenuItem,
     login: CheckMenuItem,
     sound: CheckMenuItem,
@@ -339,7 +352,9 @@ impl Tray {
         for (_, row) in &providers {
             menu.append(&row.latest)?;
         }
-        let items: [&dyn IsMenuItem; 11] = [
+        let saved = Submenu::new(saved_title(0), false);
+        let items: [&dyn IsMenuItem; 12] = [
+            &saved,
             &PredefinedMenuItem::separator(),
             &status,
             &MenuItem::with_id("check", "Check now", true, None),
@@ -360,7 +375,42 @@ impl Tray {
         #[cfg(not(target_os = "macos"))]
         let builder = builder.with_icon(tray_image()?);
         let icon = builder.build()?;
-        Ok(Tray { icon, status, login, sound, announced, providers })
+        Ok(Tray {
+            icon,
+            saved,
+            listed: RefCell::default(),
+            status,
+            login,
+            sound,
+            announced,
+            providers,
+        })
+    }
+
+    /// Lists the saved resets that the user may still have. The app cannot know which ones are used.
+    fn list_saved(&self, state: &State) {
+        let now = Utc::now();
+        let lines: Vec<(String, Option<String>)> = state
+            .saved(now)
+            .into_iter()
+            // An "&" would underline the next letter. Two of them stand for one.
+            .map(|event| (messages::saved_line(event, now).replace('&', "&&"), event.url.clone()))
+            .collect();
+        // The menu may be open, so it is only touched when something is different.
+        if *self.listed.borrow() == lines {
+            return;
+        }
+        while self.saved.remove_at(0).is_some() {}
+        for (line, url) in &lines {
+            let id = format!("{SAVED_LINK}{}", url.as_deref().unwrap_or_default());
+            let item = MenuItem::with_id(id, line, url.is_some(), None);
+            if let Err(error) = self.saved.append(&item) {
+                eprintln!("cannot list a saved reset: {error}");
+            }
+        }
+        self.saved.set_text(saved_title(lines.len()));
+        self.saved.set_enabled(!lines.is_empty());
+        self.listed.replace(lines);
     }
 
     fn refresh(&self, state: &State, status: &Status) {
@@ -380,6 +430,14 @@ impl Tray {
             tooltip += &format!("\n{}: {}", provider.name(), day(event.date));
         }
         let _ = self.icon.set_tooltip(Some(tooltip));
+        self.list_saved(state);
+    }
+}
+
+fn saved_title(count: usize) -> String {
+    match count {
+        0 => "Saved resets you may still have: none".into(),
+        count => format!("Saved resets you may still have: {count}"),
     }
 }
 

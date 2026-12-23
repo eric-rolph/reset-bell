@@ -40,6 +40,8 @@ for start in 1 2 3 4 5; do
       adb logcat -d | grep -iE "resetbell|AndroidRuntime|ANR" | tail -30
       exit 1
     fi
+    # It is below the cards, which can fill more than one screen.
+    if grep -q "Read the announcement" screen.xml; then adb shell input swipe 500 1500 500 300; fi
     sleep 1
   done
   echo "start $start: shown after $(($(date +%s) - began)) s"

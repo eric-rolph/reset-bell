@@ -47,10 +47,15 @@ struct EventView {
     headline: String,
     text: String,
     scope: Option<String>,
+    part: Option<String>,
     source: String,
     url: Option<String>,
     date: i64,
     usable_until: Option<i64>,
+    /// `usable_until` may not hold for all plans.
+    some_plans: bool,
+    /// Only for a saved reset: until when to show it as one that the user may still have.
+    listed_until: Option<i64>,
 }
 
 fn process(input: &str) -> Result<String, String> {
@@ -78,7 +83,7 @@ fn process(input: &str) -> Result<String, String> {
     let output = Output {
         working,
         total: SOURCES.len(),
-        notification: messages::news(&news).map(|toast| Notification {
+        notification: messages::news(&news, now).map(|toast| Notification {
             title: toast.title,
             body: toast.body,
             footer: toast.footer,
@@ -94,10 +99,13 @@ fn process(input: &str) -> Result<String, String> {
                 headline: event.headline(),
                 text: event.text.clone(),
                 scope: event.scope.clone(),
+                part: event.part.clone(),
                 source: event.source.clone(),
                 url: event.url.clone(),
                 date: event.date.timestamp(),
-                usable_until: event.usable_until.map(|until| until.timestamp()),
+                usable_until: event.open_deadline(now).map(|until| until.timestamp()),
+                some_plans: event.some_plans(),
+                listed_until: event.listed_until().map(|until| until.timestamp()),
             })
             .collect(),
         state: serde_json::to_string(&state).map_err(|e| e.to_string())?,
@@ -195,6 +203,25 @@ mod tests {
 
         input["state"] = two["state"].clone();
         assert_eq!(call(&input).unwrap()["notification"], Value::Null);
+    }
+
+    #[test]
+    fn the_apps_learn_how_long_to_list_a_saved_reset() {
+        let feed = feed(1, "Mon, 14 Dec 2026 12:00:00 GMT").replace("Full", "Banked Astra-only");
+        let day = 24 * 60 * 60;
+        let landed = 1_797_249_600; // 14 December 2026, 12:00 UTC
+        let mut input = json!({ "state": null, "settings": {}, "feeds": [feed], "now": landed });
+        let event = &call(&input).unwrap()["events"][0];
+        assert_eq!((&event["kind"], &event["part"]), (&json!("saved"), &json!("Astra")));
+        assert_eq!(event["usable_until"], Value::Null);
+        assert_eq!(event["listed_until"], landed + 31 * day);
+
+        let until = "Enjoy. Usable until: 2026-12-20T12:00:00Z";
+        input["feeds"] = json!([feed.replace("Enjoy.", until)]);
+        let event = &call(&input).unwrap()["events"][0];
+        assert_eq!(event["usable_until"], landed + 6 * day);
+        assert_eq!(event["some_plans"], false);
+        assert_eq!(event["listed_until"], landed + 6 * day);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 # starts it at login. For throwaway CI machines only: it changes settings and moves the mouse.
 set -eu
 cd "$(dirname "$0")/../.."
-trap 'if [ $? -ne 0 ]; then screencapture -x shots/failed.png; pgrep -lx reset-bell; tail -n 20 ./*.log; ls "$HOME/Library/Logs/DiagnosticReports"; fi' EXIT
+trap 'if [ $? -ne 0 ]; then shot failed; pgrep -lx reset-bell; tail -n 20 ./*.log; ls "$HOME/Library/Logs/DiagnosticReports"; fi' EXIT
 app="/Applications/Reset Bell.app"
 container="$HOME/Library/Containers/io.github.eric-rolph.reset-bell/Data"
 state="$container/Library/Application Support/Reset Bell/state.json"
@@ -23,6 +23,8 @@ delivered() {
   if test "$count" -ne "$2"; then echo "expected $2 notifications, got $count"; exit 1; fi
 }
 menu() { osascript -l JavaScript tests/mac/click.js menu "$@"; }
+# It sometimes fails while an app opens.
+shot() { screencapture -x "shots/$1.png" || true; }
 stop() { pkill -x reset-bell; sleep 1; }
 
 echo "--- first run"
@@ -31,7 +33,7 @@ sleep 8
 test -f "$state" # in the sandbox, and the trackers could be read from there
 delivered first.log 0 # nothing before the user allows it
 osascript tests/mac/allow.applescript
-for i in 1 2 3; do screencapture -x "shots/first-run-$i.png"; sleep 1; done
+for i in 1 2 3; do shot "first-run-$i"; sleep 1; done
 delivered first.log 1
 stop
 
@@ -49,6 +51,14 @@ newest=$(jq -r '[.events[] | select(.kind != "announced")] | max_by(.date) | .da
 local_time=$(date -r "$(date -juf "%Y-%m-%dT%H:%M:%SZ" "$newest" +%s)" "+%b %-d, %-I:%M %p")
 echo "newest: $newest, here $local_time"
 grep -qF "$local_time" menu.txt
+saved=$(sed -n 's/^\[ \] \(Saved resets you may still have: .*\)/\1/p' menu.txt)
+test -n "$saved"
+# Up to 1.0.1, the menu closed when the first submenu opened, and the next notification did not appear.
+if test "${saved##*: }" = none; then saved="Notify me about"; fi
+osascript -l JavaScript tests/mac/click.js submenu "$saved" "$PWD/shots/submenu.png" | tee submenu.txt
+if test "$saved" != "Notify me about"; then
+  test "$(grep -cE "use it by|some plans until|for the deadline" submenu.txt)" -eq "${saved##*: }"
+fi
 for i in 1 2 3; do menu "Check now" > menu.txt; done
 sleep 6
 delivered restart.log 0
@@ -57,7 +67,7 @@ echo "--- a click on a notification opens the announcement"
 menu "Send a test notification" > menu.txt
 osascript -l JavaScript tests/mac/click.js banner "Test: this is how a reset looks" "$PWD/shots/banner.png"
 sleep 6
-screencapture -x shots/clicked.png
+shot clicked
 delivered restart.log 1
 cat restart.log
 grep 'clicked: Some("https://github.com/eric-rolph/reset-bell")' restart.log
@@ -67,7 +77,7 @@ pkill -x Safari
 echo "--- start at login, on and off again"
 menu "Start at login" > menu.txt
 sleep 2
-screencapture -x shots/login-item.png
+shot login-item
 menu | grep "\[x\] Start at login"
 menu "Start at login" > menu.txt
 sleep 2
@@ -87,6 +97,6 @@ cat > login.plist <<P
 <key>RunAtLoad</key><true/></dict></plist>
 P
 launchctl bootstrap "gui/$(id -u)" login.plist
-for i in 1 2 3 4; do sleep 2; screencapture -x "shots/login-$i.png"; done
+for i in 1 2 3 4; do sleep 2; shot "login-$i"; done
 delivered login.log 1
 stop

@@ -1631,7 +1631,7 @@ dependencies = [
 
 [[package]]
 name = "reset-bell"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "block2",
  "chrono",
@@ -1654,7 +1654,7 @@ dependencies = [
 
 [[package]]
 name = "reset-bell-bridge"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "chrono",
  "jni",
@@ -1665,7 +1665,7 @@ dependencies = [
 
 [[package]]
 name = "reset-bell-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "chrono",
  "roxmltree",

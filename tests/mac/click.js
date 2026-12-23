@@ -1,6 +1,8 @@
 // Finds something on screen by its text and clicks it with the mouse, like a user would.
 //   osascript -l JavaScript click.js menu             lists Reset Bell's menu
 //   osascript -l JavaScript click.js menu "Check now" clicks an item in it
+//   osascript -l JavaScript click.js submenu "Notify me about" "$PWD/submenu.png"
+//                                                     opens a submenu, takes a picture and lists it
 //   osascript -l JavaScript click.js banner "Test:" "$PWD/banner.png"
 //                                                     takes a picture, then clicks this notification
 ObjC.import('CoreGraphics')
@@ -8,19 +10,20 @@ ObjC.import('CoreGraphics')
 // Elements are looked up again on every use and may be gone by then, so keep the place instead.
 const placeOf = element => [...element.position(), ...element.size()]
 
-function click([x, y, width, height]) {
-  const point = $.CGPointMake(x + width / 2, y + height / 2)
-  for (const type of [$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) {
-    $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent($(), type, point, $.kCGMouseButtonLeft))
+function point([x, y, width, height], events) {
+  const place = $.CGPointMake(x + width / 2, y + height / 2)
+  for (const type of events) {
+    $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent($(), type, place, $.kCGMouseButtonLeft))
     delay(0.2)
   }
 }
+const click = place => point(place, [$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp])
 
 const attempt = (get, otherwise) => {
   try { return get() ?? otherwise } catch { return otherwise }
 }
 
-function menu(system, wanted) {
+function menu(system, wanted, picture, isSubmenu) {
   const app = system.processes.whose({ bundleIdentifier: 'io.github.eric-rolph.reset-bell' })[0]
   let icon
   // macOS sometimes needs a moment to answer right after a menu has closed.
@@ -32,16 +35,43 @@ function menu(system, wanted) {
   click(placeOf(icon))
   delay(1)
   const items = icon.menus[0].menuItems()
-  const lines = items.map(item => {
+  const describe = item => {
     const mark = attempt(() => item.attributes.byName('AXMenuItemMarkChar').value(), '')
     return `${mark ? '[x]' : '[ ]'} ${attempt(() => item.name(), '') || '---'}`
-  })
+  }
+  const lines = items.map(describe)
   const found = items.find((_, i) => wanted && lines[i].slice(4) === wanted)
+  if (found && isSubmenu) {
+    point(placeOf(found), [$.kCGEventMouseMoved])
+    delay(1.5)
+    screenshot(picture)
+    // Its lines can be read even when it is closed.
+    if (openMenus() < 2) throw new Error('the menu has closed by itself')
+    const inside = found.menus[0].menuItems().map(describe)
+    // The first one closes the submenu.
+    for (let i = 0; i < 2; i++) {
+      system.keyCode(53) // Escape
+      delay(0.5)
+    }
+    return inside.join('\n')
+  }
   if (found) click(placeOf(found))
   else system.keyCode(53) // Escape
   if (wanted && !found) throw new Error(`no "${wanted}" in:\n${lines.join('\n')}`)
   delay(0.5)
   return lines.join('\n')
+}
+
+function openMenus() {
+  const onScreen = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0)))
+  const isMenu = window => window.kCGWindowOwnerName === 'Reset Bell' && window.kCGWindowLayer === $.CGWindowLevelForKey($.kCGPopUpMenuWindowLevelKey)
+  return onScreen.filter(isMenu).length
+}
+
+function screenshot(file) {
+  const shell = Application.currentApplication()
+  shell.includeStandardAdditions = true
+  shell.doShellScript(`screencapture -x '${file}' || true`)
 }
 
 function banner(system, wanted, picture) {
@@ -58,8 +88,6 @@ function banner(system, wanted, picture) {
   const center = system.processes.whose({ bundleIdentifier: 'com.apple.notificationcenterui' })[0]
   // The desktop's widgets belong to the same program. Searching them can take longer than a banner stays.
   const banners = () => attempt(() => center.windows(), []).filter(w => attempt(() => w.name()) === 'Notification Center')
-  const shell = Application.currentApplication()
-  shell.includeStandardAdditions = true
   const start = Date.now()
   const seconds = () => ((Date.now() - start) / 1000).toFixed(1)
   while (Date.now() - start < 15000) {
@@ -75,7 +103,7 @@ function banner(system, wanted, picture) {
       place = attempt(() => placeOf(found))
     }
     if (place) {
-      if (picture) shell.doShellScript(`screencapture -x '${picture}'`)
+      if (picture) screenshot(picture)
       click(place)
       return `clicked "${wanted}" at ${place}, found after ${foundAfter} s, clicked after ${seconds()} s`
     }
@@ -86,5 +114,5 @@ function banner(system, wanted, picture) {
 
 function run([where, text, picture]) {
   const system = Application('System Events')
-  return where === 'menu' ? menu(system, text) : banner(system, text, picture)
+  return where === 'banner' ? banner(system, text, picture) : menu(system, text, picture, where === 'submenu')
 }

@@ -40,14 +40,18 @@ enum Core {
         var headline: String
         var text: String
         var scope: String?
+        var part: String?
         var source: String
         var url: String?
         var date: Date
         var usableUntil: Date?
+        var somePlans: Bool?
+        var listedUntil: Date?
 
         var id: String { "\(provider) \(kind.rawValue) \(date.timeIntervalSince1970)" }
         var link: URL? { url.flatMap(URL.init(string:)) }
-        func usable(at now: Date) -> Bool { kind == .saved && (usableUntil ?? .distantPast) > now }
+        /// Whether it is a saved reset that the user may still have.
+        func listed(at now: Date) -> Bool { (listedUntil ?? .distantPast) > now }
     }
 
     static let sources: [URL] = {

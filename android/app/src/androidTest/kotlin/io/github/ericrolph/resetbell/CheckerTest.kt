@@ -6,6 +6,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -52,10 +53,32 @@ class CheckerTest {
         assertEquals("Claude Code: saved reset available", message.title)
         val until = SimpleDateFormat("MMM d, h:mm a", Locale.US).format(Date(1_798_185_540_000))
         assertEquals("For Claude Max plans. Use it by $until. Enjoy 🚀 “it”.", message.body)
-        assertTrue(second.state.value.events[0].usable(now))
-        assertFalse(second.state.value.events[0].usable(now + 5 * 86_400_000))
+        assertEquals(1_798_185_540_000, second.state.value.events[0].usableUntil)
+        assertEquals(1_798_185_540_000, second.state.value.events[0].listedUntil)
         assertNull(checker { new }.check(now))
         assertEquals(listOf(message), sent)
+    }
+
+    @Test fun aSavedResetWithoutADeadlineIsListedForAMonth() = runBlocking {
+        val body = old.replace(" · Usable until: 2026-12-25T07:59:00.000Z", "").replace("Banked", "Banked Fable-only")
+        checker { body }.check(now)
+        val event = checker { null }.state.value.events[0]
+        assertEquals("Fable", event.part)
+        assertEquals("Claude Max plans", event.scope)
+        assertNull(event.usableUntil)
+        assertEquals(now + 24 * 86_400_000L, event.listedUntil) // it is a week old
+    }
+
+    /** Version 1.0.1 did not know these two fields yet. */
+    @Test fun historyFromAnOlderVersionIsKept() = runBlocking {
+        checker { old }.check(now)
+        val json = JSONObject(file.readText())
+        json.getJSONArray("events").getJSONObject(0).apply { remove("part"); remove("listed_until") }
+        file.writeText(json.toString())
+        val updated = checker { old }
+        assertNull(updated.state.value.events.single().listedUntil)
+        assertNull(updated.check(now))
+        assertEquals(1_798_185_540_000, updated.state.value.events.single().listedUntil)
     }
 
     @Test fun offlineKeepsWhatIsKnown() = runBlocking {

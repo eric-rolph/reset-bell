@@ -82,18 +82,36 @@ struct ProductCard: View {
         if let promise = mine.first, promise.kind == .announced, now.timeIntervalSince(promise.date) < 3 * 86400 {
             EventLink(event: promise) { Label("A reset is on the way", systemImage: "hourglass") }
         }
-        if let saved = mine.first(where: { $0.usable(at: now) }), let until = saved.usableUntil {
-            EventLink(event: saved) {
-                Label {
-                    VStack(alignment: .leading) {
-                        Text("Saved reset: use it by \(until.formatted(date: .abbreviated, time: .shortened))")
-                        if let scope = saved.scope { Text("For \(scope)").font(.footnote).foregroundStyle(Color.quiet) }
-                    }
-                } icon: { Image(systemName: "gift") }
+        let saved = mine.filter { $0.listed(at: now) }
+            .sorted { ($0.listedUntil ?? .distantPast) < ($1.listedUntil ?? .distantPast) }
+        ForEach(saved) { event in
+            EventLink(event: event) {
+                Label { SavedReset(event: event) } icon: { Image(systemName: "gift") }
             }
         }
         if let link = latest?.link {
             Link(destination: link) { Label("Read the announcement", systemImage: "arrow.up.right") }
+        }
+    }
+}
+
+struct SavedReset: View {
+    let event: Core.Event
+
+    var body: some View {
+        let name = event.part.map { "Saved \($0) reset" } ?? "Saved reset"
+        VStack(alignment: .leading) {
+            if let until = event.usableUntil {
+                let what = event.somePlans == true ? "some plans until" : "use it by"
+                Text("\(name): \(what) \(until.formatted(date: .abbreviated, time: .shortened))")
+            } else {
+                Text("\(name) from \(event.date.formatted(date: .abbreviated, time: .omitted))")
+            }
+            Group {
+                if let scope = event.scope { Text("For \(scope)") }
+                if event.usableUntil == nil { Text("See your usage settings for the deadline") }
+            }
+            .font(.footnote).foregroundStyle(Color.quiet)
         }
     }
 }
