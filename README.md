@@ -19,7 +19,8 @@ free. The steps are under [Install](#install).
 - **"Codex limits reset"** when a reset lands.
 - **"Claude Code: saved reset available"** when you get a reset to use whenever you like, with the
   deadline if a tracker lists one.
-- **"Codex: a reset is on the way"** when one is promised in advance. You can turn these off.
+- **"Codex: a reset is on the way"** when one is promised in advance, with the expected local time when listed. You can turn these off.
+- **"Claude Code: limit update"** for broader quota, promo, or policy updates (such as holiday 2x usage windows). You can turn these off.
 
 Click a notification to open the original announcement. If a reset is only for some plans, the
 notification says so first.
@@ -34,7 +35,7 @@ more than one, and a newer one replaces the last one about the same product. A s
 only by a newer saved one. Replaying the trackers' history from September to December 2026 gave 48
 notifications in 16 weeks, and never more than 2 in a day.
 
-In the menu you can mute products, see their latest resets, and turn on **Start at login**.
+In the menu you can mute products, see their latest resets, **upcoming resets**, saved resets, and turn on **Start at login**. Standalone desktop builds also include **Update automatically** (on by default; verifies releases with SHA-256 and skips Scoop/WinGet/Store installs).
 
 <img src="assets/menu-windows.png" width="377" alt="The Reset Bell menu on Windows: the latest reset for each product, saved resets you may still have, Check now, Notify me about, Play a sound, Start at login, Send a test notification, Privacy policy and Quit.">
 

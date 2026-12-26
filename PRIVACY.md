@@ -10,6 +10,11 @@ see your IP address and the app's name and version. The app keeps no cookies. Th
 others under their own policies.
 When you open an announcement, your browser visits the website it is on.
 
+On standalone Windows and Mac downloads, the app also checks `api.github.com` and `github.com` for
+newer releases (about every 6 hours, verified with SHA-256). You can turn this off with **Update
+automatically** in the menu. Microsoft Store and phone versions are updated by their stores and do
+not contact GitHub.
+
 **What it stores.** Your settings and the history of resets stay on your device. If you make backups of
 your iPhone or computer, they contain them too; on Android they are left out. Uninstalling the
 app from the Microsoft Store or a phone deletes them. For the other versions, see the
@@ -19,4 +24,4 @@ app from the Microsoft Store or a phone deletes them. For the other versions, se
 
 Questions: open an issue at <https://github.com/eric-rolph/reset-bell/issues>.
 
-Last changed: December 22, 2026
+Last changed: December 26, 2026

@@ -4,6 +4,7 @@ mod app;
 mod fetch;
 mod platform;
 mod store;
+mod update;
 
 use reset_bell_core::messages;
 use reset_bell_core::model::{Provider, State};
@@ -22,16 +23,19 @@ Usage: reset-bell [option]
   --version             print the version";
 
 pub const FROM_NOTIFICATION: &str = "--from-notification";
+pub const UPDATED: &str = "--updated";
 
 fn main() -> ExitCode {
     // The Store version is started like this by a click on a notification without a link.
-    let from_notification = std::env::args().nth(1).as_deref() == Some(FROM_NOTIFICATION);
-    let argument = std::env::args().nth(1).filter(|_| !from_notification);
+    let first = std::env::args().nth(1);
+    let from_notification = first.as_deref() == Some(FROM_NOTIFICATION);
+    let updated = first.as_deref() == Some(UPDATED);
+    let argument = first.filter(|_| !from_notification && !updated);
     if argument.is_some() {
         platform::attach_console();
     }
     let result = match argument.as_deref() {
-        None => data_dir().and_then(|dir| app::run(dir, from_notification)),
+        None => data_dir().and_then(|dir| app::run(dir, from_notification, updated)),
         Some("--check") => check(),
         Some("--test-notification") => data_dir().and_then(|dir| {
             platform::register_app(&dir)?;
@@ -124,6 +128,17 @@ fn check() -> Result<(), String> {
                 println!("  {}", toast.url.as_deref().unwrap_or("no link"));
             }
             None => println!("{}: no reset on record", provider.name()),
+        }
+    }
+    let upcoming = state.upcoming(now);
+    if !upcoming.is_empty() {
+        println!("\nUpcoming resets:");
+        for event in upcoming {
+            println!(
+                "  {}\n    {}",
+                messages::upcoming_line(event),
+                event.url.as_deref().unwrap_or("no link")
+            );
         }
     }
     println!("\nSaved resets you may still have:");

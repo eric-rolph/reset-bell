@@ -1,7 +1,7 @@
 //! The tray (Windows) or menu bar (macOS) app.
 
 use crate::fetch::{self, SourceResult};
-use crate::{platform, store};
+use crate::{platform, store, update};
 use chrono::{DateTime, Utc};
 use reset_bell_core::messages::{self, Toast, day, local_time, problem};
 use reset_bell_core::model::{Provider, State};
@@ -9,16 +9,17 @@ use std::cell::RefCell;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 use tao::event::{Event, StartCause};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
-use tray_icon::menu::{
-    CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
-};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 const CHECK_EVERY: Duration = Duration::from_secs(10 * 60);
+const UPDATE_FIRST_DELAY: Duration = Duration::from_secs(2 * 60);
+const UPDATE_EVERY: Duration = Duration::from_secs(6 * 3600);
 /// Used when no tracker answered, for example right after waking from sleep.
 const RETRY_AFTER: Duration = Duration::from_secs(2 * 60);
 const RETRIES: u32 = 5;
@@ -28,6 +29,8 @@ const OUTAGE_AFTER: chrono::Duration = chrono::Duration::hours(48);
 const OUTAGE_CHECKS: u32 = 12;
 /// How soon the menu notices that the user has allowed notifications.
 const NOTICE_EVERY: Duration = Duration::from_secs(10);
+/// The menu id of an upcoming reset is this and its link.
+const UPCOMING_LINK: &str = "upcoming ";
 /// The menu id of a saved reset is this and its link.
 const SAVED_LINK: &str = "saved ";
 const PRIVACY_POLICY: &str = "https://github.com/eric-rolph/reset-bell/blob/main/PRIVACY.md";
@@ -44,15 +47,21 @@ enum Message {
     Checked(Vec<SourceResult>),
     /// Whether the system shows no notifications from this app.
     NotificationsOff(bool),
+    UpdateAvailable {
+        version: String,
+        url: String,
+    },
+    RestartForUpdate,
 }
 
-pub fn run(dir: PathBuf, from_notification: bool) -> Result<(), String> {
+pub fn run(dir: PathBuf, from_notification: bool, updated: bool) -> Result<(), String> {
+    update::cleanup_old_binary();
     if let Err(error) = platform::register_app(&dir) {
         eprintln!("notifications may lack the app's name and icon: {error}");
     }
     // Held until the app quits. The system releases it even after a crash.
-    let _lock = match lock(&dir)? {
-        Some(file) => file,
+    let mut held_lock = match if updated { lock_with_retry(&dir)? } else { lock(&dir)? } {
+        Some(file) => Some(file),
         None if from_notification => return Ok(()),
         None => {
             let (title, hint) = (
@@ -87,12 +96,19 @@ pub fn run(dir: PathBuf, from_notification: bool) -> Result<(), String> {
 
     platform::repair_start_at_login();
     let mut state = store::load(&dir);
+    let auto_update_enabled = Arc::new(AtomicBool::new(state.settings.auto_update));
+    if !platform::packaged() {
+        let proxy = event_loop.create_proxy();
+        let enabled = Arc::clone(&auto_update_enabled);
+        std::thread::spawn(move || check_updates_regularly(proxy, enabled));
+    }
     let mut status = Status { text: "Checking…".into(), notifications_off: false };
+    let mut notified_update: Option<String> = None;
     // macOS requires the icon to be created once the event loop is running.
     let mut tray = None;
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
-        let _held = &_lock;
+        let _held = &held_lock;
         match event {
             Event::NewEvents(StartCause::Init) => match Tray::new(&state) {
                 Ok(new) => {
@@ -118,6 +134,29 @@ pub fn run(dir: PathBuf, from_notification: bool) -> Result<(), String> {
                 if let Some(tray) = &tray {
                     tray.refresh(&state, &status);
                 }
+            }
+            Event::UserEvent(Message::UpdateAvailable { version, url })
+                if notified_update.as_deref() != Some(version.as_str()) =>
+            {
+                notified_update = Some(version.clone());
+                notify(
+                    Toast {
+                        title: format!("Reset Bell {version} is available"),
+                        body: "Click to download the latest version.".into(),
+                        footer: "Reset Bell".into(),
+                        url: Some(url),
+                        tag: "app",
+                        silent: true,
+                    },
+                    &state,
+                );
+            }
+            Event::UserEvent(Message::RestartForUpdate) => {
+                drop(held_lock.take());
+                if let Ok(exe) = std::env::current_exe() {
+                    let _ = std::process::Command::new(exe).arg(crate::UPDATED).spawn();
+                }
+                *control_flow = ControlFlow::Exit;
             }
             Event::UserEvent(Message::Menu(id)) => {
                 let Some(tray) = &tray else { return };
@@ -147,6 +186,14 @@ pub fn run(dir: PathBuf, from_notification: bool) -> Result<(), String> {
                             notify(problem("Could not change start at login", error), &state);
                         }
                     }
+                    "auto_update" => {
+                        if let Some(item) = &tray.auto_update {
+                            let wanted = item.is_checked();
+                            state.settings.auto_update = wanted;
+                            auto_update_enabled.store(wanted, Ordering::Relaxed);
+                            save(&dir, &state);
+                        }
+                    }
                     "sound" => {
                         state.settings.sound = tray.sound.is_checked();
                         save(&dir, &state);
@@ -155,8 +202,14 @@ pub fn run(dir: PathBuf, from_notification: bool) -> Result<(), String> {
                         state.settings.announced = tray.announced.is_checked();
                         save(&dir, &state);
                     }
+                    "limit_changes" => {
+                        state.settings.limit_changes = tray.limit_changes.is_checked();
+                        save(&dir, &state);
+                    }
                     id => {
-                        if let Some(url) = id.strip_prefix(SAVED_LINK) {
+                        if let Some(url) =
+                            id.strip_prefix(UPCOMING_LINK).or_else(|| id.strip_prefix(SAVED_LINK))
+                        {
                             platform::open_url(url);
                         }
                         for (provider, row) in &tray.providers {
@@ -186,6 +239,36 @@ pub fn lock(dir: &Path) -> Result<Option<File>, String> {
         Ok(()) => Ok(Some(file)),
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(error)) => Err(error.to_string()),
+    }
+}
+
+fn lock_with_retry(dir: &Path) -> Result<Option<File>, String> {
+    for _ in 0..15 {
+        if let Some(file) = lock(dir)? {
+            return Ok(Some(file));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Ok(None)
+}
+
+fn check_updates_regularly(proxy: EventLoopProxy<Message>, enabled: Arc<AtomicBool>) {
+    std::thread::sleep(UPDATE_FIRST_DELAY);
+    loop {
+        if enabled.load(Ordering::Relaxed) {
+            match update::check_and_update() {
+                Ok(update::UpdateOutcome::UpToDate) => {}
+                Ok(update::UpdateOutcome::UpdatedAndRestarting) => {
+                    let _ = proxy.send_event(Message::RestartForUpdate);
+                    return;
+                }
+                Ok(update::UpdateOutcome::Available { version, url }) => {
+                    let _ = proxy.send_event(Message::UpdateAvailable { version, url });
+                }
+                Err(error) => eprintln!("update check failed: {error}"),
+            }
+        }
+        std::thread::sleep(UPDATE_EVERY);
     }
 }
 
@@ -295,13 +378,17 @@ struct ProviderRow {
 
 struct Tray {
     icon: TrayIcon,
+    upcoming: Submenu,
+    listed_upcoming: RefCell<Vec<(String, Option<String>)>>,
     saved: Submenu,
     /// The text and link of each line in it.
     listed: RefCell<Vec<(String, Option<String>)>>,
     status: MenuItem,
     login: CheckMenuItem,
+    auto_update: Option<CheckMenuItem>,
     sound: CheckMenuItem,
     announced: CheckMenuItem,
+    limit_changes: CheckMenuItem,
     providers: Vec<(Provider, ProviderRow)>,
 }
 
@@ -316,12 +403,28 @@ impl Tray {
             platform::starts_at_login(),
             None,
         );
+        let auto_update = (!platform::packaged()).then(|| {
+            CheckMenuItem::with_id(
+                "auto_update",
+                "Update automatically",
+                true,
+                settings.auto_update,
+                None,
+            )
+        });
         let sound = CheckMenuItem::with_id("sound", "Play a sound", true, settings.sound, None);
         let announced = CheckMenuItem::with_id(
             "announced",
             "Resets announced in advance",
             true,
             settings.announced,
+            None,
+        );
+        let limit_changes = CheckMenuItem::with_id(
+            "limit_changes",
+            "Limit & promo updates",
+            true,
+            settings.limit_changes,
             None,
         );
         let providers: Vec<(Provider, ProviderRow)> = Provider::ALL
@@ -346,28 +449,34 @@ impl Tray {
         for (_, row) in &providers {
             notify_about.append(&row.enabled)?;
         }
-        notify_about.append_items(&[&PredefinedMenuItem::separator(), &announced])?;
+        notify_about.append_items(&[
+            &PredefinedMenuItem::separator(),
+            &announced,
+            &limit_changes,
+        ])?;
 
         let menu = Menu::new();
         for (_, row) in &providers {
             menu.append(&row.latest)?;
         }
+        let upcoming = Submenu::new(upcoming_title(0), false);
         let saved = Submenu::new(saved_title(0), false);
-        let items: [&dyn IsMenuItem; 12] = [
-            &saved,
-            &PredefinedMenuItem::separator(),
-            &status,
-            &MenuItem::with_id("check", "Check now", true, None),
-            &PredefinedMenuItem::separator(),
-            &notify_about,
-            &sound,
-            &login,
-            &MenuItem::with_id("test", "Send a test notification", true, None),
-            &MenuItem::with_id("privacy", "Privacy policy", true, None),
-            &PredefinedMenuItem::separator(),
-            &MenuItem::with_id("quit", "Quit Reset Bell", true, None),
-        ];
-        menu.append_items(&items)?;
+        menu.append(&upcoming)?;
+        menu.append(&saved)?;
+        menu.append(&PredefinedMenuItem::separator())?;
+        menu.append(&status)?;
+        menu.append(&MenuItem::with_id("check", "Check now", true, None))?;
+        menu.append(&PredefinedMenuItem::separator())?;
+        menu.append(&notify_about)?;
+        menu.append(&sound)?;
+        menu.append(&login)?;
+        if let Some(item) = &auto_update {
+            menu.append(item)?;
+        }
+        menu.append(&MenuItem::with_id("test", "Send a test notification", true, None))?;
+        menu.append(&MenuItem::with_id("privacy", "Privacy policy", true, None))?;
+        menu.append(&PredefinedMenuItem::separator())?;
+        menu.append(&MenuItem::with_id("quit", "Quit Reset Bell", true, None))?;
 
         let builder = TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("Reset Bell");
         #[cfg(target_os = "macos")]
@@ -377,14 +486,41 @@ impl Tray {
         let icon = builder.build()?;
         Ok(Tray {
             icon,
+            upcoming,
+            listed_upcoming: RefCell::default(),
             saved,
             listed: RefCell::default(),
             status,
             login,
+            auto_update,
             sound,
             announced,
+            limit_changes,
             providers,
         })
+    }
+
+    /// Lists upcoming scheduled resets that have not landed yet.
+    fn list_upcoming(&self, state: &State, now: DateTime<Utc>) {
+        let lines: Vec<(String, Option<String>)> = state
+            .upcoming(now)
+            .into_iter()
+            .map(|event| (messages::upcoming_line(event).replace('&', "&&"), event.url.clone()))
+            .collect();
+        if *self.listed_upcoming.borrow() == lines {
+            return;
+        }
+        while self.upcoming.remove_at(0).is_some() {}
+        for (line, url) in &lines {
+            let id = format!("{UPCOMING_LINK}{}", url.as_deref().unwrap_or_default());
+            let item = MenuItem::with_id(id, line, url.is_some(), None);
+            if let Err(error) = self.upcoming.append(&item) {
+                eprintln!("cannot list an upcoming reset: {error}");
+            }
+        }
+        self.upcoming.set_text(upcoming_title(lines.len()));
+        self.upcoming.set_enabled(!lines.is_empty());
+        self.listed_upcoming.replace(lines);
     }
 
     /// Lists the saved resets that the user may still have. The app cannot know which ones are used.
@@ -414,6 +550,7 @@ impl Tray {
     }
 
     fn refresh(&self, state: &State, status: &Status) {
+        let now = Utc::now();
         // The usual text would suggest that all is well.
         let off = status.notifications_off;
         self.status.set_text(if off {
@@ -429,8 +566,19 @@ impl Tray {
             row.latest.set_enabled(event.url.is_some());
             tooltip += &format!("\n{}: {}", provider.name(), day(event.date));
         }
+        for event in state.upcoming(now) {
+            tooltip += &format!("\nUpcoming: {}", messages::upcoming_line(event));
+        }
         let _ = self.icon.set_tooltip(Some(tooltip));
+        self.list_upcoming(state, now);
         self.list_saved(state);
+    }
+}
+
+fn upcoming_title(count: usize) -> String {
+    match count {
+        0 => "Upcoming resets: none".into(),
+        count => format!("Upcoming resets: {count}"),
     }
 }
 

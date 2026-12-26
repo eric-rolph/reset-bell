@@ -87,6 +87,11 @@ pub fn one(event: &Event, now: DateTime<Utc>) -> Toast {
         let use_it = if event.some_plans() { "Some plans can use it until" } else { "Use it by" };
         body += &format!("{use_it} {}. ", local_time(until));
     }
+    if event.kind == Kind::Announced
+        && let Some(when) = event.scheduled_for.filter(|&w| w > now)
+    {
+        body += &format!("Expected by {}. ", local_time(when));
+    }
     body += &event.text;
     Toast {
         title: event.headline(),
@@ -98,11 +103,22 @@ pub fn one(event: &Event, now: DateTime<Utc>) -> Toast {
             (Provider::Claude, Kind::Saved) => "claude-saved",
             (Provider::Codex, Kind::Saved) => "codex-saved",
             (Provider::Antigravity, Kind::Saved) => "antigravity-saved",
+            (Provider::Claude, Kind::LimitChange) => "claude-update",
+            (Provider::Codex, Kind::LimitChange) => "codex-update",
+            (Provider::Antigravity, Kind::LimitChange) => "antigravity-update",
             (Provider::Claude, _) => "claude",
             (Provider::Codex, _) => "codex",
             (Provider::Antigravity, _) => "antigravity",
         },
         silent: true,
+    }
+}
+
+/// One line about an upcoming reset, for the menu.
+pub fn upcoming_line(event: &Event) -> String {
+    match event.scheduled_for {
+        Some(when) => format!("{}: expected by {}", event.provider.name(), local_time(when)),
+        None => format!("{}: reset on the way ({})", event.provider.name(), local_time(event.date)),
     }
 }
 

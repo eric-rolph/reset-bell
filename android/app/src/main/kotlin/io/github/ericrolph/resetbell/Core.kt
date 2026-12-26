@@ -8,15 +8,18 @@ data class Settings(
     val codex: Boolean = true,
     val antigravity: Boolean = true,
     val announced: Boolean = true,
+    val limitChanges: Boolean = true,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("claude", claude).put("codex", codex)
         .put("antigravity", antigravity).put("announced", announced)
+        .put("limit_changes", limitChanges)
 
     companion object {
         fun from(json: JSONObject) = Settings(
             json.optBoolean("claude", true), json.optBoolean("codex", true),
             json.optBoolean("antigravity", true), json.optBoolean("announced", true),
+            json.optBoolean("limit_changes", true),
         )
     }
 }

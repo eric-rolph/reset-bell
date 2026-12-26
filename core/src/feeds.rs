@@ -39,10 +39,10 @@ pub const SOURCES: [Source; 5] = [
     Source { name: "quotareset.dev", url: "https://quotareset.dev/rss.xml", only: None },
     Source { name: "antireset.au", url: "https://antireset.au/feed.xml", only: None },
     Source { name: "allresets.com", url: "https://allresets.com/feed.xml", only: None },
-    Source { name: "si-reset.com", url: "https://si-reset.com/rss/resets.xml", only: None },
+    Source { name: "si-reset.com", url: "https://si-reset.com/rss.xml", only: None },
     Source {
         name: "claude-resets.com",
-        url: "https://claude-resets.com/rss/resets.xml",
+        url: "https://claude-resets.com/rss.xml",
         only: Some(Provider::Claude),
     },
 ];
@@ -107,20 +107,27 @@ fn parse_entry(entry: roxmltree::Node, source: &Source) -> Option<Event> {
 
     let label = format!("{title}\n{}", categories.join("\n")).to_lowercase();
     let says_saved = label.contains("banked") || label.contains("saved reset");
+    let is_limit_change = label.contains("policy update") || label.contains("limit change");
     let use_by = use_by(description);
     let kind = if title.to_lowercase().contains("scheduled") {
         Kind::Announced
+    } else if is_limit_change {
+        Kind::LimitChange
     } else if use_by.is_some() || says_saved || gives_saved_reset(description) {
         Kind::Saved
     } else {
         Kind::Reset
     };
-    let usable_until = description
-        .split_once("Usable until: ")
-        .and_then(|(_, rest)| rest.split_whitespace().next())
-        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
-        .map(|value| value.with_timezone(&Utc))
-        .or(use_by.map(|(_, until)| until));
+    let usable_until = (kind == Kind::Saved)
+        .then(|| {
+            description
+                .split_once("Usable until: ")
+                .and_then(|(_, rest)| rest.split_whitespace().next())
+                .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+                .map(|value| value.with_timezone(&Utc))
+                .or(use_by.map(|(_, until)| until))
+        })
+        .flatten();
     let scheduled_for = (kind == Kind::Announced)
         .then(|| {
             description
@@ -334,6 +341,29 @@ Scope: Pro, Max · Usable until: 2026-12-25T07:59:00.000Z · Source: @someone</d
         assert_eq!(events[2].text, "For everyone!");
         assert_eq!(events[2].url, None, "unsafe link is dropped");
         assert_eq!(events[2].scope, None);
+    }
+
+    #[test]
+    fn reads_limit_change_and_policy_update_items() {
+        let xml = r#"<rss><channel>
+          <item><title>Claude Code limit change — paid plans</title>
+            <link>https://x.com/claudeai/status/2135101202266481127</link>
+            <pubDate>Mon, 21 Dec 2026 19:52:49 GMT</pubDate>
+            <category>Limit change</category>
+            <description>Raised usage up to 2x for the holidays. Use by 2027-01-04 00:00 UTC.</description></item>
+          <item><title>Anthropic Claude: Policy Update (2026-12-21)</title>
+            <link>https://x.com/claudeai/status/2135101202266481127</link>
+            <pubDate>Mon, 21 Dec 2026 19:52:49 GMT</pubDate>
+            <category>Claude</category>
+            <description>[Anthropic Claude · Policy Update · Scope: paid plans] Raised usage up to 2x for the holidays. Scheduled for: 2027-01-04T00:00:00Z</description></item>
+        </channel></rss>"#;
+        let from_claude = parse(xml, &SOURCES[4]).unwrap();
+        assert_eq!(from_claude[0].kind, Kind::LimitChange);
+        assert_eq!(from_claude[0].usable_until, None);
+        assert_eq!(from_claude[0].scheduled_for, None);
+        assert_eq!(from_claude[1].kind, Kind::LimitChange);
+        assert_eq!(from_claude[1].usable_until, None);
+        assert_eq!(from_claude[1].scheduled_for, None);
     }
 
     #[test]

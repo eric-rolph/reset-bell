@@ -7,7 +7,13 @@ enum Core {
         var codex = true
         var antigravity = true
         var announced = true
+        var limitChanges = true
         var sound = false
+
+        enum CodingKeys: String, CodingKey {
+            case claude, codex, antigravity, announced, sound
+            case limitChanges = "limit_changes"
+        }
     }
 
     struct Input: Encodable {
@@ -34,7 +40,10 @@ enum Core {
     }
 
     struct Event: Codable, Identifiable, Hashable {
-        enum Kind: String, Codable { case reset, saved, announced }
+        enum Kind: String, Codable {
+            case reset, saved, announced
+            case limitChange = "limit_change"
+        }
         var provider: String
         var kind: Kind
         var headline: String

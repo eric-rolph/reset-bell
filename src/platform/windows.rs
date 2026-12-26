@@ -38,7 +38,7 @@ fn text(error: impl std::fmt::Display) -> String {
 
 /// Whether this copy came from the Microsoft Store. Its package then provides the name, the icon and
 /// start at login, and Windows removes all of its data with it.
-fn packaged() -> bool {
+pub fn packaged() -> bool {
     Package::Current().is_ok()
 }
 

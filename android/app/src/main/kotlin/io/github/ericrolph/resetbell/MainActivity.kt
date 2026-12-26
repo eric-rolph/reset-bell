@@ -218,7 +218,7 @@ private fun Panel(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 private fun ProductCard(product: String, events: List<Event>, now: Long) = Panel {
     val context = LocalContext.current
-    val latest = events.firstOrNull { it.kind != "announced" }
+    val latest = events.firstOrNull { it.kind == "reset" || it.kind == "saved" }
     Column(Modifier.padding(16.dp).semantics(mergeDescendants = true) {}) {
         val quiet = MaterialTheme.colorScheme.onSurfaceVariant
         Text(product, color = quiet, style = MaterialTheme.typography.titleSmall)
@@ -329,6 +329,7 @@ private fun SettingsPage(settings: Settings, change: (Settings) -> Unit, modifie
                 Toggle("Codex", settings.codex) { change(settings.copy(codex = it)) }
                 Toggle("Antigravity", settings.antigravity) { change(settings.copy(antigravity = it)) }
                 Toggle("Resets announced in advance", settings.announced) { change(settings.copy(announced = it)) }
+                Toggle("Limit & promo updates", settings.limitChanges) { change(settings.copy(limitChanges = it)) }
             }
             Note("Android checks about every 15 minutes if you open the app often, and as rarely as once a day if you have not opened it for a week. A notification can therefore arrive late. Opening the app checks at once.")
         }

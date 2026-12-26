@@ -9,13 +9,11 @@ use ureq::{Proxy, ProxyProtocol};
 
 pub type SourceResult = (&'static str, Result<Vec<Event>, String>);
 
-/// Fetches every source at once. One failing tracker does not affect the others.
-pub fn fetch_all() -> Vec<SourceResult> {
-    // Some networks let nothing out except through a proxy. As in other programs, a proxy in the
-    // environment comes first.
+/// Shared HTTPS client honoring environment and system web proxies.
+pub(crate) fn http_agent(timeout: Duration) -> ureq::Agent {
     let proxy = Proxy::try_from_env().or_else(|| web_proxy(&platform::proxy()?));
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(20)))
+    ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
         .https_only(true)
         .proxy(proxy)
         .user_agent(concat!("reset-bell/", env!("CARGO_PKG_VERSION")))
@@ -26,7 +24,12 @@ pub fn fetch_all() -> Vec<SourceResult> {
                 .build(),
         )
         .build()
-        .into();
+        .into()
+}
+
+/// Fetches every source at once. One failing tracker does not affect the others.
+pub fn fetch_all() -> Vec<SourceResult> {
+    let agent = http_agent(Duration::from_secs(20));
     std::thread::scope(|scope| {
         let running: Vec<_> = SOURCES
             .iter()

@@ -45,6 +45,14 @@ fn bundled() -> bool {
     NSBundle::mainBundle().bundleIdentifier().is_some()
 }
 
+/// True for Mac App Store builds (which carry an App Store receipt and are updated by the Store).
+pub fn packaged() -> bool {
+    NSBundle::mainBundle()
+        .appStoreReceiptURL()
+        .and_then(|url| url.path())
+        .is_some_and(|path| Path::new(&path.to_string()).exists())
+}
+
 define_class!(
     // SAFETY: NSObject has no subclassing requirements and the class has no Drop impl.
     #[unsafe(super(NSObject))]

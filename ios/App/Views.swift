@@ -64,7 +64,7 @@ struct ProductCard: View {
 
     var body: some View {
         let mine = checker.events.filter { $0.provider == product }
-        let latest = mine.first { $0.kind != .announced }
+        let latest = mine.first { $0.kind == .reset || $0.kind == .saved }
         VStack(alignment: .leading, spacing: 4) {
             Text(product).font(.subheadline).foregroundStyle(Color.quiet)
             if let latest {
@@ -175,6 +175,7 @@ struct SettingsView: View {
                     Toggle("Codex", isOn: $checker.settings.codex)
                     Toggle("Antigravity", isOn: $checker.settings.antigravity)
                     Toggle("Resets announced in advance", isOn: $checker.settings.announced)
+                    Toggle("Limit & promo updates", isOn: $checker.settings.limitChanges)
                 }
                 Section {
                     Toggle("Play a sound", isOn: $checker.settings.sound)

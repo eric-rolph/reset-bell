@@ -55,6 +55,8 @@ pub enum Kind {
     Saved,
     /// The vendor said a reset is coming.
     Announced,
+    /// A broader quota, promo, or policy change (for example 2x holiday usage).
+    LimitChange,
 }
 
 /// A post as one tracker reported it.
@@ -104,7 +106,7 @@ pub struct Event {
 
 impl Event {
     pub fn landed(&self) -> bool {
-        self.kind != Kind::Announced
+        matches!(self.kind, Kind::Reset | Kind::Saved)
     }
 
     /// When a saved reset runs out, if that is known. A tracker once took the end of another offer in the
@@ -150,6 +152,7 @@ impl Event {
             Kind::Reset => format!("{name} {part}limits reset"),
             Kind::Saved => format!("{name}: saved {part}reset available"),
             Kind::Announced => format!("{name}: a reset is on the way"),
+            Kind::LimitChange => format!("{name}: limit update"),
         }
     }
 }
@@ -161,12 +164,22 @@ pub struct Settings {
     pub codex: bool,
     pub antigravity: bool,
     pub announced: bool,
+    pub limit_changes: bool,
+    pub auto_update: bool,
     pub sound: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { claude: true, codex: true, antigravity: true, announced: true, sound: false }
+        Settings {
+            claude: true,
+            codex: true,
+            antigravity: true,
+            announced: true,
+            limit_changes: true,
+            auto_update: true,
+            sound: false,
+        }
     }
 }
 
@@ -185,7 +198,14 @@ impl Settings {
             Provider::Codex => self.codex,
             Provider::Antigravity => self.antigravity,
         };
-        provider && (event.landed() || self.announced)
+        if !provider {
+            return false;
+        }
+        match event.kind {
+            Kind::Reset | Kind::Saved => true,
+            Kind::Announced => self.announced,
+            Kind::LimitChange => self.limit_changes,
+        }
     }
 }
 
@@ -247,12 +267,39 @@ impl State {
             let age = now - event.date;
             let news = match event.kind {
                 Kind::Saved => age <= SAVED_NEWS_WINDOW && event.may_be_usable(now),
-                Kind::Reset | Kind::Announced => age <= NEWS_WINDOW,
+                Kind::Reset | Kind::Announced | Kind::LimitChange => age <= NEWS_WINDOW,
             };
             !first_run && self.settings.wants(event) && news
         });
         fresh.sort_by_key(|event| event.date);
         fresh
+    }
+
+    /// Upcoming scheduled resets that have not landed yet and have not expired.
+    pub fn upcoming(&self, now: DateTime<Utc>) -> Vec<&Event> {
+        let mut upcoming: Vec<&Event> = Provider::ALL
+            .iter()
+            .filter_map(|&provider| {
+                let announced = self
+                    .events
+                    .iter()
+                    .find(|event| event.provider == provider && event.kind == Kind::Announced)?;
+                let superseded = self.latest(provider).is_some_and(|latest| {
+                    if let Some(when) = announced.scheduled_for {
+                        when <= latest.date + OTHER_KIND_WINDOW
+                    } else {
+                        announced.date <= latest.date
+                    }
+                });
+                let active = match announced.scheduled_for {
+                    Some(when) => now <= when + Duration::hours(2),
+                    None => now - announced.date <= Duration::hours(36),
+                };
+                (!superseded && active).then_some(announced)
+            })
+            .collect();
+        upcoming.sort_by_key(|event| event.scheduled_for.unwrap_or(event.date));
+        upcoming
     }
 
     /// Every saved reset that the user may still have, the first one to run out first. Also those of
@@ -345,6 +392,12 @@ fn describes_same_reset(known: &Event, new: &Event, all: &[Event]) -> bool {
     let apart = (known.date - new.date).abs();
     let same_link =
         (same_link(known, new) || on_main_post(known, new)) && apart <= SAME_LINK_WINDOW;
+    if (known.kind == Kind::LimitChange) != (new.kind == Kind::LimitChange) {
+        return false;
+    }
+    if known.kind == Kind::LimitChange {
+        return same_link || apart <= SAME_RESET_WINDOW;
+    }
     match (known.landed(), new.landed()) {
         (true, true) => {
             let one_kind = known.kind == new.kind || known.disputed;
@@ -987,5 +1040,48 @@ mod tests {
             after.absorb(vec![dec3_reset.clone(), done, tomorrow], at("2026-12-03T08:00:00Z"));
         assert_eq!(later.len(), 2, "only the two distinct resets, not the fulfilled promise");
         assert!(later.iter().all(Event::landed));
+    }
+
+    #[test]
+    fn limit_change_stays_distinct_and_does_not_overwrite_latest() {
+        let mut state = running();
+        let saved = event(
+            Claude,
+            Saved,
+            "2026-12-21T19:45:12Z",
+            "https://x.com/ClaudeDevs/status/2135099285721289000",
+        );
+        let promo = event(
+            Claude,
+            LimitChange,
+            "2026-12-21T19:52:49Z",
+            "https://x.com/claudeai/status/2135101202266481127",
+        );
+        let new = state.absorb(vec![saved.clone(), promo.clone()], at("2026-12-21T20:00:00Z"));
+        assert_eq!(new.len(), 2);
+        assert_eq!(state.latest(Claude), Some(&saved));
+        assert_eq!(state.events.len(), 2);
+    }
+
+    #[test]
+    fn upcoming_lists_active_scheduled_reset_until_it_lands() {
+        let mut state = running();
+        let first_post = "https://x.com/thsottiaux/status/2136547424890200433";
+        let second_post = "https://x.com/thsottiaux/status/2136595292728484104";
+        let first_reset = event(Codex, Reset, "2026-12-25T20:01:00Z", first_post);
+        let mut scheduled = event(Codex, Announced, "2026-12-25T22:49:48Z", second_post);
+        scheduled.scheduled_for = Some(at("2026-12-27T00:00:00Z"));
+
+        state.absorb(vec![first_reset, scheduled.clone()], at("2026-12-26T22:00:00Z"));
+        assert_eq!(state.upcoming(at("2026-12-26T22:00:00Z")), vec![&scheduled]);
+
+        let landed = event(
+            Codex,
+            Reset,
+            "2026-12-26T22:21:07Z",
+            "https://x.com/thsottiaux/status/2136950463580999714",
+        );
+        state.absorb(vec![landed], at("2026-12-26T22:30:00Z"));
+        assert!(state.upcoming(at("2026-12-26T22:30:00Z")).is_empty());
     }
 }
