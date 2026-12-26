@@ -86,6 +86,9 @@ pub struct Event {
     pub part: Option<String>,
     /// As a tracker gave it. `deadline` is the one to show.
     pub usable_until: Option<DateTime<Utc>>,
+    /// When an announced reset is expected to land, if a tracker states it.
+    #[serde(default)]
+    pub scheduled_for: Option<DateTime<Utc>>,
     /// Where `usable_until` is from, if not from `source` and `url`.
     #[serde(default)]
     pub deadline_from: Option<Post>,
@@ -220,9 +223,9 @@ impl State {
             }
             // The same post is a surer sign than being close in time, which can be true for two resets.
             let find = |sign: &dyn Fn(&Event) -> bool| {
-                self.events
-                    .iter()
-                    .position(|known| sign(known) && describes_same_reset(known, &event))
+                self.events.iter().position(|known| {
+                    sign(known) && describes_same_reset(known, &event, &self.events)
+                })
             };
             let place = find(&|known| same_link(known, &event))
                 .or_else(|| find(&|known| on_main_post(known, &event)))
@@ -274,7 +277,7 @@ fn complete(incoming: &mut [Event]) {
         let twin = dated.iter().find(|twin| {
             (&twin.source, twin.kind) == (&event.source, event.kind)
                 && same_link(twin, event)
-                && describes_same_reset(twin, event)
+                && describes_same_reset(twin, event, &[])
         });
         event.usable_until = twin.and_then(|twin| twin.usable_until);
     }
@@ -292,6 +295,9 @@ fn learn(known: &mut Event, report: Event) {
     // A post can also promise the next reset, which may have other plans and dates.
     if known.kind != report.kind {
         return;
+    }
+    if known.scheduled_for.is_none() {
+        known.scheduled_for = report.scheduled_for;
     }
     // Which post was seen first is chance. What the reset is about is up to the most preferred tracker,
     // and if that lists several posts about it, to the first one.
@@ -332,7 +338,7 @@ fn rank(tracker: &str) -> usize {
     SOURCES.iter().position(|source| source.name == tracker).unwrap_or(SOURCES.len())
 }
 
-fn describes_same_reset(known: &Event, new: &Event) -> bool {
+fn describes_same_reset(known: &Event, new: &Event, all: &[Event]) -> bool {
     if known.provider != new.provider {
         return false;
     }
@@ -340,13 +346,33 @@ fn describes_same_reset(known: &Event, new: &Event) -> bool {
     let same_link =
         (same_link(known, new) || on_main_post(known, new)) && apart <= SAME_LINK_WINDOW;
     match (known.landed(), new.landed()) {
-        (true, true) | (false, false) => {
+        (true, true) => {
             let one_kind = known.kind == new.kind || known.disputed;
             let window = if one_kind { SAME_RESET_WINDOW } else { OTHER_KIND_WINDOW };
             same_link || apart <= window
         }
-        // The promised reset has already landed, so the promise is no longer news.
-        (true, false) => same_link || (known.date >= new.date && apart <= NEWS_WINDOW),
+        (false, false) => {
+            if same_link {
+                return true;
+            }
+            if let (Some(a), Some(b)) = (known.scheduled_for, new.scheduled_for)
+                && (a - b).abs() > SAME_RESET_WINDOW
+            {
+                return false;
+            }
+            let (early, late) = (known.date.min(new.date), known.date.max(new.date));
+            let reset_between = all.iter().any(|e| {
+                e.provider == known.provider && e.landed() && e.date > early && e.date <= late
+            });
+            !reset_between && apart <= SAME_RESET_WINDOW
+        }
+        // The promised reset has already landed, so the promise is no longer news — unless the
+        // announcement schedules a later reset well after this one.
+        (true, false) => {
+            let for_later_reset =
+                new.scheduled_for.is_some_and(|when| when > known.date + OTHER_KIND_WINDOW);
+            !for_later_reset && (same_link || (known.date >= new.date && apart <= NEWS_WINDOW))
+        }
         // A reset landing is news even though it was announced earlier.
         (false, true) => false,
     }
@@ -395,6 +421,7 @@ mod tests {
             scope: None,
             part: None,
             usable_until: None,
+            scheduled_for: None,
             deadline_from: None,
             main: None,
             disputed: false,
@@ -916,5 +943,49 @@ mod tests {
         assert_eq!(back.events, state.events);
         let again = event(Codex, Reset, "2026-12-19T22:21:00Z", "https://x.com/a/status/2");
         assert!(back.absorb(vec![again], at(NOW)).is_empty());
+    }
+
+    #[test]
+    fn an_announcement_after_a_landed_reset_is_news() {
+        let mut state = running();
+        let first_post = "https://x.com/thsottiaux/status/2136547424890200433";
+        let second_post = "https://x.com/thsottiaux/status/2136595292728484104";
+        // Matches v1.0.2 state.json: first announcement lacked scheduled_for.
+        let first_notice = event(Codex, Announced, "2026-12-25T19:39:35Z", first_post);
+        let first_reset = event(Codex, Reset, "2026-12-25T20:01:00Z", first_post);
+        state.absorb(vec![first_notice, first_reset], at("2026-12-25T20:10:00Z"));
+
+        let confirm = event(Codex, Reset, "2026-12-25T22:49:48Z", second_post);
+        let mut next_notice = event(Codex, Announced, "2026-12-25T22:49:48Z", second_post);
+        next_notice.scheduled_for = Some(at("2026-12-27T00:00:00Z"));
+        let new = state.absorb(vec![confirm, next_notice.clone()], at("2026-12-25T23:00:00Z"));
+        assert_eq!(new, vec![next_notice]);
+    }
+
+    #[test]
+    fn a_reset_post_that_also_schedules_tomorrow_announces_it() {
+        let dec2_post = "https://x.com/thsottiaux/status/2127987172976529572";
+        let done = event(Codex, Reset, "2026-12-02T04:44:12Z", dec2_post);
+        let mut tomorrow = event(Codex, Announced, "2026-12-02T04:44:12Z", dec2_post);
+        tomorrow.scheduled_for = Some(at("2026-12-03T08:00:00Z"));
+
+        let mut state = running();
+        let new = state.absorb(vec![done.clone(), tomorrow.clone()], at("2026-12-02T05:00:00Z"));
+        assert_eq!(new.len(), 2);
+        assert!(new.contains(&done));
+        assert!(new.contains(&tomorrow));
+
+        // If seen only after the Dec 3 reset already landed, the Dec 2 promise is suppressed.
+        let mut after = running();
+        let dec3_reset = event(
+            Codex,
+            Reset,
+            "2026-12-03T07:47:17Z",
+            "https://x.com/thsottiaux/status/2128395632465576043",
+        );
+        let later =
+            after.absorb(vec![dec3_reset.clone(), done, tomorrow], at("2026-12-03T08:00:00Z"));
+        assert_eq!(later.len(), 2, "only the two distinct resets, not the fulfilled promise");
+        assert!(later.iter().all(Event::landed));
     }
 }

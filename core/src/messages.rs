@@ -196,6 +196,7 @@ mod tests {
             scope: None,
             part: None,
             usable_until: None,
+            scheduled_for: None,
             deadline_from: None,
             main: None,
             disputed: false,

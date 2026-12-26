@@ -121,6 +121,15 @@ fn parse_entry(entry: roxmltree::Node, source: &Source) -> Option<Event> {
         .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
         .map(|value| value.with_timezone(&Utc))
         .or(use_by.map(|(_, until)| until));
+    let scheduled_for = (kind == Kind::Announced)
+        .then(|| {
+            description
+                .split_once("Scheduled for: ")
+                .and_then(|(_, rest)| rest.split_whitespace().next())
+                .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+                .map(|value| value.with_timezone(&Utc))
+        })
+        .flatten();
 
     Some(Event {
         provider,
@@ -131,6 +140,7 @@ fn parse_entry(entry: roxmltree::Node, source: &Source) -> Option<Event> {
         scope: narrow_scope(description),
         part: part_from(title),
         usable_until,
+        scheduled_for,
         deadline_from: None,
         main: None,
         disputed: false,
@@ -316,12 +326,34 @@ Scope: Pro, Max · Usable until: 2026-12-25T07:59:00.000Z · Source: @someone</d
 
         assert_eq!(events[1].kind, Kind::Announced);
         assert_eq!(events[1].text, "Landing tomorrow.");
+        assert_eq!(events[1].scheduled_for, None);
 
         assert_eq!(events[2].provider, Provider::Antigravity);
         assert_eq!(events[2].kind, Kind::Reset);
+        assert_eq!(events[2].scheduled_for, None);
         assert_eq!(events[2].text, "For everyone!");
         assert_eq!(events[2].url, None, "unsafe link is dropped");
         assert_eq!(events[2].scope, None);
+    }
+
+    #[test]
+    fn reads_scheduled_for_only_on_announcements() {
+        let xml = r#"<rss><channel>
+          <item><title>Codex Scheduled Reset</title><category>OpenAI Codex</category>
+            <link>https://x.com/thsottiaux/status/2136595292728484104</link>
+            <pubDate>Fri, 25 Dec 2026 22:49:48 GMT</pubDate>
+            <description>Mostly propagated. Second reset landing tomorrow by 4pm PST. Scope: all · Scheduled for: 2026-12-27T00:00:00.000Z · Source: @thsottiaux</description></item>
+          <item><title>Codex Full Reset</title><category>OpenAI Codex</category>
+            <link>https://x.com/thsottiaux/status/2136595292728484104</link>
+            <pubDate>Fri, 25 Dec 2026 22:49:48 GMT</pubDate>
+            <description>Scheduled for: 2026-12-27T00:00:00.000Z</description></item>
+        </channel></rss>"#;
+        let events = parse(xml, &SOURCES[0]).unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].kind, Kind::Announced);
+        assert_eq!(events[0].scheduled_for, Some("2026-12-27T00:00:00Z".parse().unwrap()));
+        assert_eq!(events[1].kind, Kind::Reset);
+        assert_eq!(events[1].scheduled_for, None);
     }
 
     #[test]
