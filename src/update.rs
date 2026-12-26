@@ -9,14 +9,20 @@ use std::time::Duration;
 const LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/eric-rolph/reset-bell/releases/latest";
 const RELEASES_PREFIX: &str = "https://github.com/eric-rolph/reset-bell/releases/";
+#[cfg(windows)]
 const DOWNLOAD_PREFIX: &str = "https://github.com/eric-rolph/reset-bell/releases/download/";
 const MAX_METADATA_BYTES: u64 = 128 * 1024;
+#[cfg(windows)]
 const MAX_BINARY_BYTES: u64 = 25 * 1024 * 1024;
 
 pub enum UpdateOutcome {
     UpToDate,
+    #[cfg_attr(not(windows), allow(dead_code))]
     UpdatedAndRestarting,
-    Available { version: String, url: String },
+    Available {
+        version: String,
+        url: String,
+    },
 }
 
 pub fn check_and_update() -> Result<UpdateOutcome, String> {
@@ -165,6 +171,7 @@ fn is_newer(latest: &str, current: &str) -> bool {
 }
 
 /// Pure-Rust FIPS 180-4 SHA-256 hex digest (lowercase).
+#[cfg(any(windows, test))]
 fn sha256_hex(data: &[u8]) -> String {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
@@ -190,7 +197,7 @@ fn sha256_hex(data: &[u8]) -> String {
     }
     msg.extend_from_slice(&bit_len.to_be_bytes());
 
-    for chunk in msg.chunks_exact(64) {
+    for chunk in msg.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
         for (i, word) in w.iter_mut().take(16).enumerate() {
             let j = i * 4;
