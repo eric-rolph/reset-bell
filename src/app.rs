@@ -505,7 +505,9 @@ impl Tray {
         let lines: Vec<(String, Option<String>)> = state
             .upcoming(now)
             .into_iter()
-            .map(|event| (messages::upcoming_line(event).replace('&', "&&"), event.url.clone()))
+            .map(|event| {
+                (messages::upcoming_line(event, now).replace('&', "&&"), event.url.clone())
+            })
             .collect();
         if *self.listed_upcoming.borrow() == lines {
             return;
@@ -567,7 +569,7 @@ impl Tray {
             tooltip += &format!("\n{}: {}", provider.name(), day(event.date));
         }
         for event in state.upcoming(now) {
-            tooltip += &format!("\nUpcoming: {}", messages::upcoming_line(event));
+            tooltip += &format!("\nUpcoming: {}", messages::upcoming_line(event, now));
         }
         let _ = self.icon.set_tooltip(Some(tooltip));
         self.list_upcoming(state, now);

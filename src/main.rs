@@ -136,7 +136,7 @@ fn check() -> Result<(), String> {
         for event in upcoming {
             println!(
                 "  {}\n    {}",
-                messages::upcoming_line(event),
+                messages::upcoming_line(event, now),
                 event.url.as_deref().unwrap_or("no link")
             );
         }

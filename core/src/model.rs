@@ -1,7 +1,7 @@
 //! Reset events, how reports of the same reset are merged, and what is worth a notification.
 
 use crate::feeds::SOURCES;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 
@@ -91,6 +91,9 @@ pub struct Event {
     /// When an announced reset is expected to land, if a tracker states it.
     #[serde(default)]
     pub scheduled_for: Option<DateTime<Utc>>,
+    /// Target calendar day (in US Pacific time) when an announcement names a day without a clock time.
+    #[serde(default)]
+    pub scheduled_day: Option<NaiveDate>,
     /// Where `usable_until` is from, if not from `source` and `url`.
     #[serde(default)]
     pub deadline_from: Option<Post>,
@@ -343,8 +346,14 @@ fn learn(known: &mut Event, report: Event) {
     if known.kind != report.kind {
         return;
     }
-    if known.scheduled_for.is_none() {
+    if known.kind == Kind::Announced && post.same(&own) && report.source == known.source {
         known.scheduled_for = report.scheduled_for;
+        known.scheduled_day = report.scheduled_day;
+    } else if known.scheduled_for.is_none() {
+        known.scheduled_for = report.scheduled_for;
+        if known.scheduled_day.is_none() {
+            known.scheduled_day = report.scheduled_day;
+        }
     }
     // Which post was seen first is chance. What the reset is about is up to the most preferred tracker,
     // and if that lists several posts about it, to the first one.
@@ -475,6 +484,7 @@ mod tests {
             part: None,
             usable_until: None,
             scheduled_for: None,
+            scheduled_day: None,
             deadline_from: None,
             main: None,
             disputed: false,
@@ -1083,5 +1093,27 @@ mod tests {
         );
         state.absorb(vec![landed], at("2026-12-26T22:30:00Z"));
         assert!(state.upcoming(at("2026-12-26T22:30:00Z")).is_empty());
+    }
+
+    #[test]
+    fn learn_self_heals_legacy_announcement_with_pacific_day() {
+        let post = "https://x.com/thsottiaux/status/2137714741552595054";
+        let mut legacy = event(Codex, Announced, "2026-12-29T00:58:05Z", post);
+        legacy.source = SOURCES[0].name.into();
+        legacy.scheduled_for = Some(at("2026-12-30T08:00:00Z"));
+        legacy.scheduled_day = None;
+
+        let mut state = running();
+        state.events.push(legacy);
+
+        let mut refreshed = event(Codex, Announced, "2026-12-29T00:58:05Z", post);
+        refreshed.source = SOURCES[0].name.into();
+        refreshed.scheduled_for = Some(at("2026-12-30T07:59:59Z"));
+        refreshed.scheduled_day = NaiveDate::from_ymd_opt(2026, 12, 29);
+
+        let news = state.absorb(vec![refreshed], at("2026-12-29T22:00:00Z"));
+        assert!(news.is_empty(), "self-healing must not re-notify");
+        assert_eq!(state.events[0].scheduled_for, Some(at("2026-12-30T07:59:59Z")));
+        assert_eq!(state.events[0].scheduled_day, NaiveDate::from_ymd_opt(2026, 12, 29));
     }
 }

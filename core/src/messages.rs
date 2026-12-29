@@ -88,9 +88,10 @@ pub fn one(event: &Event, now: DateTime<Utc>) -> Toast {
         body += &format!("{use_it} {}. ", local_time(until));
     }
     if event.kind == Kind::Announced
-        && let Some(when) = event.scheduled_for.filter(|&w| w > now)
+        && event.scheduled_for.is_none_or(|w| w > now)
+        && let Some(label) = schedule_label(event, now)
     {
-        body += &format!("Expected by {}. ", local_time(when));
+        body += &format!("Expected {label}. ");
     }
     body += &event.text;
     Toast {
@@ -114,10 +115,26 @@ pub fn one(event: &Event, now: DateTime<Utc>) -> Toast {
     }
 }
 
+fn schedule_label(event: &Event, now: DateTime<Utc>) -> Option<String> {
+    if let Some(day) = event.scheduled_day {
+        let today = now.with_timezone(&Local).date_naive();
+        let short = day.format("%b %-d");
+        let label = if day == today {
+            format!("today ({short})")
+        } else if Some(day) == today.succ_opt() {
+            format!("tomorrow ({short})")
+        } else {
+            short.to_string()
+        };
+        return Some(label);
+    }
+    event.scheduled_for.map(|when| format!("by {}", local_time(when)))
+}
+
 /// One line about an upcoming reset, for the menu.
-pub fn upcoming_line(event: &Event) -> String {
-    match event.scheduled_for {
-        Some(when) => format!("{}: expected by {}", event.provider.name(), local_time(when)),
+pub fn upcoming_line(event: &Event, now: DateTime<Utc>) -> String {
+    match schedule_label(event, now) {
+        Some(label) => format!("{}: expected {label}", event.provider.name()),
         None => format!("{}: reset on the way ({})", event.provider.name(), local_time(event.date)),
     }
 }
@@ -213,6 +230,7 @@ mod tests {
             part: None,
             usable_until: None,
             scheduled_for: None,
+            scheduled_day: None,
             deadline_from: None,
             main: None,
             disputed: false,
@@ -342,5 +360,25 @@ mod tests {
         let height: usize =
             toast.body.lines().map(|l| l.chars().count().div_ceil(LINE_CHARS)).sum();
         assert!(height <= MAX_LINES, "{}", toast.body);
+    }
+
+    #[test]
+    fn day_only_announcement_omits_clock_time() {
+        let mut upcoming = event(Provider::Codex, Kind::Announced);
+        upcoming.scheduled_for = Some("2026-12-30T07:59:59Z".parse().unwrap());
+        upcoming.scheduled_day = chrono::NaiveDate::from_ymd_opt(2026, 12, 29);
+        let now: DateTime<Utc> = "2026-12-29T22:00:00Z".parse().unwrap();
+        let line = upcoming_line(&upcoming, now);
+        assert!(line.starts_with("Codex: expected ") && line.contains("Dec 29"), "{line}");
+        let after_colon = line.split_once(": ").unwrap().1;
+        assert!(!after_colon.contains(':'), "no clock time after provider: {line}");
+        assert!(!line.contains("AM") && !line.contains("PM"), "{line}");
+        let toast = one(&upcoming, now);
+        assert!(
+            toast.body.starts_with("Expected ") && toast.body.contains("Dec 29"),
+            "{}",
+            toast.body
+        );
+        assert!(!toast.body.contains("1:00 AM"), "{}", toast.body);
     }
 }

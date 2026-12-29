@@ -1,7 +1,7 @@
 //! The trackers, and how their public RSS and Atom feeds are turned into events.
 
 use crate::model::{Event, Kind, Provider};
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, NaiveDateTime, Timelike, Utc};
 
 /// Four times the largest real feed. The phone apps stop downloading at the same size.
 pub const MAX_FEED_BYTES: u64 = 256 * 1024;
@@ -128,7 +128,8 @@ fn parse_entry(entry: roxmltree::Node, source: &Source) -> Option<Event> {
                 .or(use_by.map(|(_, until)| until))
         })
         .flatten();
-    let scheduled_for = (kind == Kind::Announced)
+    let text = tidy(description);
+    let raw_scheduled_for = (kind == Kind::Announced)
         .then(|| {
             description
                 .split_once("Scheduled for: ")
@@ -137,22 +138,153 @@ fn parse_entry(entry: roxmltree::Node, source: &Source) -> Option<Event> {
                 .map(|value| value.with_timezone(&Utc))
         })
         .flatten();
+    let (scheduled_for, scheduled_day) = if kind == Kind::Announced {
+        resolve_schedule(date, &text, raw_scheduled_for)
+    } else {
+        (None, None)
+    };
 
     Some(Event {
         provider,
         kind,
         date,
         url: safe_link(link),
-        text: tidy(description),
+        text,
         scope: narrow_scope(description),
         part: part_from(title),
         usable_until,
         scheduled_for,
+        scheduled_day,
         deadline_from: None,
         main: None,
         disputed: false,
         source: source.name.into(),
     })
+}
+
+/// US Pacific UTC offset under the Energy Policy Act of 2005 DST rules:
+/// PDT (UTC-7) from the 2nd Sunday of March at 10:00 UTC until the 1st Sunday of November at 09:00 UTC.
+fn pacific_offset(utc: DateTime<Utc>) -> FixedOffset {
+    let year = utc.year();
+    let nth_sunday = |month: u32, n: u32| -> NaiveDate {
+        let first = NaiveDate::from_ymd_opt(year, month, 1).expect("valid month");
+        let offset = (7 - first.weekday().num_days_from_sunday()) % 7;
+        NaiveDate::from_ymd_opt(year, month, 1 + offset + (n - 1) * 7).expect("valid Sunday")
+    };
+    let dst_start = nth_sunday(3, 2).and_hms_opt(10, 0, 0).expect("valid time").and_utc();
+    let dst_end = nth_sunday(11, 1).and_hms_opt(9, 0, 0).expect("valid time").and_utc();
+    let hours = if utc >= dst_start && utc < dst_end { -7 } else { -8 };
+    FixedOffset::east_opt(hours * 3600).expect("valid offset")
+}
+
+fn pacific_date(utc: DateTime<Utc>) -> NaiveDate {
+    utc.with_timezone(&pacific_offset(utc)).date_naive()
+}
+
+fn pacific_end_of_day(day: NaiveDate) -> DateTime<Utc> {
+    let noon_utc = day.and_hms_opt(12, 0, 0).expect("valid noon").and_utc();
+    let offset = pacific_offset(noon_utc);
+    day.and_hms_opt(23, 59, 59)
+        .expect("valid end of day")
+        .and_local_timezone(offset)
+        .single()
+        .expect("fixed offset is unambiguous")
+        .with_timezone(&Utc)
+}
+
+fn is_pacific_midnight(utc: DateTime<Utc>) -> bool {
+    let local = utc.with_timezone(&pacific_offset(utc));
+    local.hour() == 0 && local.minute() == 0 && local.second() == 0
+}
+
+/// Whether announcement text states a specific clock time (e.g. `4pm`, `4:30 pm`, `16:00`, `noon`).
+fn has_clock_time(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    if lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| matches!(word, "noon" | "midnight"))
+    {
+        return true;
+    }
+    let bytes = lower.as_bytes();
+    for i in 0..bytes.len() {
+        if i + 2 <= bytes.len()
+            && matches!(&bytes[i..i + 2], b"am" | b"pm")
+            && (i + 2 == bytes.len() || !bytes[i + 2].is_ascii_alphanumeric())
+        {
+            let mut prev = i;
+            while prev > 0 && bytes[prev - 1].is_ascii_whitespace() {
+                prev -= 1;
+            }
+            if prev > 0 && bytes[prev - 1].is_ascii_digit() {
+                return true;
+            }
+        }
+        if bytes[i] == b':' && i > 0 && i + 2 < bytes.len() {
+            let right_digits = bytes[i + 1].is_ascii_digit() && bytes[i + 2].is_ascii_digit();
+            let right_end =
+                i + 3 == bytes.len() || (!bytes[i + 3].is_ascii_digit() && bytes[i + 3] != b':');
+            let mut left = i;
+            while left > 0 && bytes[left - 1].is_ascii_digit() {
+                left -= 1;
+            }
+            let left_len = i - left;
+            let left_end = left == 0 || bytes[left - 1] != b':';
+            if right_digits && right_end && (1..=2).contains(&left_len) && left_end {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn relative_day_offset(text: &str) -> Option<i64> {
+    let lower = text.to_ascii_lowercase();
+    let mut saw_today = false;
+    for word in lower.split(|c: char| !c.is_ascii_alphanumeric()) {
+        if word == "tomorrow" {
+            return Some(1);
+        }
+        if matches!(word, "today" | "tonight") {
+            saw_today = true;
+        }
+    }
+    saw_today.then_some(0)
+}
+
+fn resolve_schedule(
+    post_date: DateTime<Utc>,
+    text: &str,
+    tracker_time: Option<DateTime<Utc>>,
+) -> (Option<DateTime<Utc>>, Option<NaiveDate>) {
+    let post_day = pacific_date(post_date);
+    let expected_day =
+        relative_day_offset(text).and_then(|d| post_day.checked_add_signed(Duration::days(d)));
+    if !has_clock_time(text) {
+        if let Some(day) = expected_day {
+            return (Some(pacific_end_of_day(day)), Some(day));
+        }
+        if let Some(when) = tracker_time
+            && is_pacific_midnight(when)
+            && let Some(day) = pacific_date(when).pred_opt()
+        {
+            return (Some(pacific_end_of_day(day)), Some(day));
+        }
+        return (tracker_time, None);
+    }
+    if let Some(mut when) = tracker_time {
+        if let Some(day) = expected_day {
+            let delta = (day - pacific_date(when)).num_days();
+            if delta.abs() == 1 {
+                when += Duration::days(delta);
+            }
+        }
+        (Some(when), None)
+    } else if let Some(day) = expected_day {
+        (Some(pacific_end_of_day(day)), Some(day))
+    } else {
+        (None, None)
+    }
 }
 
 /// Whether a post gives "a banked reset". Several "banked resets" are those that people already have, as
@@ -333,11 +465,13 @@ Scope: Pro, Max · Usable until: 2026-12-25T07:59:00.000Z · Source: @someone</d
 
         assert_eq!(events[1].kind, Kind::Announced);
         assert_eq!(events[1].text, "Landing tomorrow.");
-        assert_eq!(events[1].scheduled_for, None);
+        assert_eq!(events[1].scheduled_day, NaiveDate::from_ymd_opt(2026, 12, 19));
+        assert_eq!(events[1].scheduled_for, Some("2026-12-20T07:59:59Z".parse().unwrap()));
 
         assert_eq!(events[2].provider, Provider::Antigravity);
         assert_eq!(events[2].kind, Kind::Reset);
         assert_eq!(events[2].scheduled_for, None);
+        assert_eq!(events[2].scheduled_day, None);
         assert_eq!(events[2].text, "For everyone!");
         assert_eq!(events[2].url, None, "unsafe link is dropped");
         assert_eq!(events[2].scope, None);
@@ -585,5 +719,74 @@ Scope: Pro, Max · Usable until: 2026-12-25T07:59:00.000Z · Source: @someone</d
         let feed = format!("<rss{names}><channel>{}</channel></rss>", "<a/>".repeat(20_000));
         assert!((feed.len() as u64) < MAX_FEED_BYTES);
         assert!(parse(&feed, &SOURCES[0]).is_err());
+    }
+
+    #[test]
+    fn tomorrow_without_clock_time_uses_pacific_day_not_midnight_next_day() {
+        let xml = r#"<rss><channel><item>
+          <title>Codex Scheduled Reset</title><category>OpenAI Codex</category>
+          <link>https://x.com/thsottiaux/status/2137714741552595054</link>
+          <pubDate>Tue, 29 Dec 2026 00:58:05 GMT</pubDate>
+          <description>@mgeorgi We will reset again tomorrow Scope: all · Scheduled for: 2026-12-30T08:00:00.000Z · Source: @thsottiaux</description>
+        </item></channel></rss>"#;
+        let event = parse(xml, &SOURCES[0]).unwrap().remove(0);
+        assert_eq!(event.scheduled_day, NaiveDate::from_ymd_opt(2026, 12, 29));
+        assert_eq!(event.scheduled_for, Some("2026-12-30T07:59:59Z".parse().unwrap()));
+    }
+
+    #[test]
+    fn tomorrow_by_eod_dec_2_resolves_to_dec_2() {
+        let xml = r#"<rss><channel><item>
+          <title>Codex Scheduled Reset</title><category>OpenAI Codex</category>
+          <link>https://x.com/thsottiaux/status/2127987172976529572</link>
+          <pubDate>Wed, 02 Dec 2026 04:44:12 GMT</pubDate>
+          <description>Tomorrow, we reset again and ship something nice by EOD Scope: all · Scheduled for: 2026-12-03T08:00:00.000Z · Source: @thsottiaux</description>
+        </item></channel></rss>"#;
+        let event = parse(xml, &SOURCES[0]).unwrap().remove(0);
+        assert_eq!(event.scheduled_day, NaiveDate::from_ymd_opt(2026, 12, 2));
+        assert_eq!(event.scheduled_for, Some("2026-12-03T07:59:59Z".parse().unwrap()));
+    }
+
+    #[test]
+    fn explicit_clock_time_keeps_exact_timestamp_and_fixes_utc_day_bug() {
+        let post_date: DateTime<Utc> = "2026-12-29T00:58:05Z".parse().unwrap();
+        let buggy: DateTime<Utc> = "2026-12-31T00:00:00Z".parse().unwrap();
+        let (when, day) = resolve_schedule(post_date, "Tomorrow by 4pm PST", Some(buggy));
+        assert_eq!(when, Some("2026-12-30T00:00:00Z".parse().unwrap()));
+        assert_eq!(day, None);
+
+        let dec25_post: DateTime<Utc> = "2026-12-25T22:49:48Z".parse().unwrap();
+        let dec26_4pm: DateTime<Utc> = "2026-12-27T00:00:00Z".parse().unwrap();
+        let (when, day) = resolve_schedule(
+            dec25_post,
+            "Mostly propagated. Second reset landing tomorrow by 4pm PST.",
+            Some(dec26_4pm),
+        );
+        assert_eq!(when, Some(dec26_4pm));
+        assert_eq!(day, None);
+
+        assert!(!has_clock_time("Great team effort, I am shipping tomorrow"));
+        assert!(!has_clock_time("No spam please"));
+        assert!(has_clock_time("Reset by 4:30 pm PST"));
+        assert!(has_clock_time("Reset at 16:00 UTC"));
+        assert!(has_clock_time("Reset by noon today"));
+    }
+
+    #[test]
+    fn pacific_dst_boundaries() {
+        let pst = FixedOffset::east_opt(-8 * 3600).unwrap();
+        let pdt = FixedOffset::east_opt(-7 * 3600).unwrap();
+        assert_eq!(pacific_offset("2026-03-08T09:59:59Z".parse().unwrap()), pst);
+        assert_eq!(pacific_offset("2026-03-08T10:00:00Z".parse().unwrap()), pdt);
+        assert_eq!(pacific_offset("2026-11-01T08:59:59Z".parse().unwrap()), pdt);
+        assert_eq!(pacific_offset("2026-11-01T09:00:00Z".parse().unwrap()), pst);
+        assert_eq!(
+            pacific_end_of_day(NaiveDate::from_ymd_opt(2026, 7, 4).unwrap()),
+            "2026-07-05T06:59:59Z".parse::<DateTime<Utc>>().unwrap()
+        );
+        assert_eq!(
+            pacific_end_of_day(NaiveDate::from_ymd_opt(2026, 12, 29).unwrap()),
+            "2026-12-30T07:59:59Z".parse::<DateTime<Utc>>().unwrap()
+        );
     }
 }
